@@ -1,0 +1,100 @@
+<script setup lang="ts">
+import { reactive } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { MagicStick } from '@element-plus/icons-vue'
+
+import AppShell from '../layouts/AppShell.vue'
+import QuotaPanel from '../components/QuotaPanel.vue'
+import { useArticleRunsStore } from '../stores/articleRuns'
+import type { ArticleRunCreateRequest, VisualStrategy } from '../types/articleRuns'
+
+const router = useRouter()
+const store = useArticleRunsStore()
+
+const form = reactive<ArticleRunCreateRequest>({
+  topic: 'AI 如何改变个人知识管理',
+  audience: '中文自媒体读者',
+  tone: '专业但易懂',
+  target_platform: 'wechat_longform',
+  expected_length: 3000,
+  visual_preference: ['pexels', 'mermaid', 'iconify'],
+})
+
+const visualOptions: Array<{ label: string; value: VisualStrategy }> = [
+  { label: 'Pexels 图库', value: 'pexels' },
+  { label: 'Mermaid 图表', value: 'mermaid' },
+  { label: 'Iconify 图标', value: 'iconify' },
+  { label: 'GIPHY 表情包', value: 'giphy' },
+  { label: 'SVG 概念图', value: 'svg' },
+  { label: 'Nano Banana', value: 'nano_banana' },
+]
+
+async function submit() {
+  try {
+    const created = await store.create(form)
+    ElMessage.success('创作任务已创建。')
+    await router.push(`/workspace/${created.run_id}`)
+  } catch {
+    ElMessage.error(store.error ?? '创作任务创建失败。')
+  }
+}
+</script>
+
+<template>
+  <AppShell>
+    <div class="workspace-grid two-column">
+      <section class="panel form-panel">
+        <div class="page-header compact">
+          <div>
+            <p class="eyebrow">New Run</p>
+            <h2>新建图文创作</h2>
+          </div>
+          <el-tag effect="plain">HITL 两处暂停</el-tag>
+        </div>
+
+        <el-form label-position="top" @submit.prevent="submit">
+          <el-form-item label="选题">
+            <el-input v-model="form.topic" maxlength="200" show-word-limit />
+          </el-form-item>
+          <div class="form-grid">
+            <el-form-item label="目标读者">
+              <el-input v-model="form.audience" />
+            </el-form-item>
+            <el-form-item label="语气">
+              <el-input v-model="form.tone" />
+            </el-form-item>
+          </div>
+          <div class="form-grid">
+            <el-form-item label="发布平台">
+              <el-select v-model="form.target_platform">
+                <el-option label="公众号长文" value="wechat_longform" />
+                <el-option label="博客文章" value="blog" />
+                <el-option label="LinkedIn" value="linkedin" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="期望字数">
+              <el-input-number v-model="form.expected_length" :min="500" :max="10000" :step="500" />
+            </el-form-item>
+          </div>
+          <el-form-item label="配图偏好">
+            <el-checkbox-group v-model="form.visual_preference">
+              <el-checkbox-button
+                v-for="option in visualOptions"
+                :key="option.value"
+                :value="option.value"
+              >
+                {{ option.label }}
+              </el-checkbox-button>
+            </el-checkbox-group>
+          </el-form-item>
+          <el-button type="primary" :icon="MagicStick" :loading="store.isCreating" @click="submit">
+            创建任务
+          </el-button>
+        </el-form>
+      </section>
+
+      <QuotaPanel />
+    </div>
+  </AppShell>
+</template>

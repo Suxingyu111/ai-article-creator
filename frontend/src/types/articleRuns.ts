@@ -1,0 +1,78 @@
+export type VisualStrategy = 'pexels' | 'mermaid' | 'iconify' | 'giphy' | 'svg' | 'nano_banana'
+
+export type ArticleRunStatus =
+  | 'created'
+  | 'running'
+  | 'waiting_title'
+  | 'waiting_outline'
+  | 'generating_body'
+  | 'generating_assets'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+
+export interface ArticleRunCreateRequest {
+  topic: string
+  audience?: string | null
+  tone?: string | null
+  target_platform?: string
+  expected_length?: number
+  visual_preference?: VisualStrategy[]
+}
+
+export interface ArticleRunCreatedResponse {
+  run_id: string
+  article_id: string
+  status: 'created'
+  events_url: string
+}
+
+export interface ArticleRunDetail {
+  run_id: string
+  article_id: string
+  topic: string
+  title: string | null
+  status: ArticleRunStatus
+  input: ArticleRunCreateRequest
+  selected_title: string | null
+  approved_outline: OutlineItem[] | null
+  started_at: string | null
+  completed_at: string | null
+  created_at: string
+  updated_at: string
+  error_code: string | null
+  error_message: string | null
+}
+
+export interface ArticleRunEvent {
+  id: string
+  run_id: string
+  event: string
+  sequence: number
+  created_at: string
+  data: Record<string, unknown>
+}
+
+export interface ResumeTitleRequest {
+  selected_title: string
+  source_candidate_id?: string | null
+  user_edited?: boolean
+  feedback?: string | null
+}
+
+export interface OutlineItem {
+  title: string
+  goal?: string | null
+  expected_words?: number | null
+}
+
+export interface ResumeOutlineRequest {
+  outline: OutlineItem[]
+  feedback?: string | null
+}
+
+export interface ArticleRunStatusResponse {
+  run_id: string
+  article_id: string
+  status: ArticleRunStatus
+}
