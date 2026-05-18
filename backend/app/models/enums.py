@@ -1,0 +1,50 @@
+from enum import StrEnum
+
+
+class UserRole(StrEnum):
+    user = "user"
+    admin = "admin"
+
+
+class UserStatus(StrEnum):
+    active = "active"
+    disabled = "disabled"
+    deleted = "deleted"
+
+
+class ArticleStatus(StrEnum):
+    draft = "draft"
+    generating = "generating"
+    completed = "completed"
+    archived = "archived"
+
+
+class ArticleVersionStatus(StrEnum):
+    draft = "draft"
+    completed = "completed"
+    exporting = "exporting"
+
+
+class RunStatus(StrEnum):
+    created = "created"
+    running = "running"
+    waiting_title = "waiting_title"
+    waiting_outline = "waiting_outline"
+    generating_body = "generating_body"
+    generating_assets = "generating_assets"
+    completed = "completed"
+    failed = "failed"
+    cancelled = "cancelled"
+
+
+class PlanCode(StrEnum):
+    free = "free"
+    pro = "pro"
+    premium = "premium"
+
+
+class SubscriptionStatus(StrEnum):
+    active = "active"
+    past_due = "past_due"
+    cancelled = "cancelled"
+    trialing = "trialing"
