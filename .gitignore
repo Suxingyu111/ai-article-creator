@@ -13,3 +13,5 @@ node_modules/
 dist/
 .npm-cache/
 output/
+.playwright-cli/
+test-results/

@@ -5,14 +5,21 @@ import {
   DataAnalysis,
   EditPen,
   Grid,
+  Lock,
+  SwitchButton,
   Plus,
   Setting,
   User,
 } from '@element-plus/icons-vue'
 import { computed } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+
+import { useAuthStore } from '../stores/auth'
 
 const route = useRoute()
+const router = useRouter()
+const auth = useAuthStore()
 
 const navItems = [
   { label: '文章库', path: '/articles', icon: Collection },
@@ -20,15 +27,23 @@ const navItems = [
   { label: '创作工作台', path: '/workspace', icon: Grid },
   { label: '文章编辑', path: '/editor', icon: EditPen },
   { label: '会员中心', path: '/billing', icon: CreditCard },
-  { label: '管理后台', path: '/admin', icon: DataAnalysis },
+  { label: '管理后台', path: '/admin', icon: DataAnalysis, adminOnly: true },
   { label: '账户设置', path: '/settings', icon: Setting },
 ]
+
+const visibleNavItems = computed(() => navItems.filter((item) => !item.adminOnly || auth.isAdmin))
 
 const activePath = computed(() => {
   if (route.path.startsWith('/workspace')) return '/workspace'
   if (route.path.startsWith('/editor')) return '/editor'
   return route.path
 })
+
+async function logout() {
+  await auth.logout()
+  ElMessage.success('已退出登录。')
+  await router.push('/login')
+}
 </script>
 
 <template>
@@ -44,7 +59,7 @@ const activePath = computed(() => {
 
       <nav class="nav-list" aria-label="主导航">
         <RouterLink
-          v-for="item in navItems"
+          v-for="item in visibleNavItems"
           :key="item.path"
           class="nav-item"
           :class="{ active: activePath === item.path }"
@@ -63,8 +78,10 @@ const activePath = computed(() => {
           <h1>AI 图文创作平台</h1>
         </div>
         <div class="topbar-actions">
-          <el-tag type="success" effect="plain">Pro 试用</el-tag>
-          <el-button :icon="User" circle aria-label="账户" />
+          <el-tag type="success" effect="plain">{{ auth.planLabel }}</el-tag>
+          <el-button :icon="User">{{ auth.displayName }}</el-button>
+          <el-button :icon="Lock" @click="$router.push('/settings')">安全</el-button>
+          <el-button :icon="SwitchButton" circle aria-label="退出登录" @click="logout" />
         </div>
       </header>
 

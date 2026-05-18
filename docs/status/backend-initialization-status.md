@@ -1,6 +1,6 @@
 # 后端项目初始化状态
 
-更新时间：2026-05-18
+更新时间：2026-05-19
 
 ## 已完成范围
 
@@ -31,15 +31,16 @@
 - 实现 `run.created` 和 `run.cancelled` 事件写入，SSE 当前支持历史事件回放。
 - 增加 `backend/.env.example`、`backend/README.md` 和根目录 `.gitignore`。
 - 增加后端接口文档 `docs/api/backend-initial-api.md`。
+- 已补充用户模块实现，详见 `docs/status/user-module-implementation-status.md`。
 
 ## 当前业务约束
 
-- 当前没有真实登录注册，接口通过固定开发用户 `user_dev` 占位。后续接入账号体系时，需要替换 `app.api.deps.get_current_user()`。
-- 当前任务创建尚未接入会员配额扣减，只保存任务和事件。后续应在创建任务前增加会员计划、文章额度和配图权限检查。
+- 已接入真实注册登录和 session cookie，创作任务接口不再使用固定开发用户 `user_dev`。
+- 当前任务创建已接入会员权益检查、文章生成配额扣减和 `quota_transactions` 流水。
 - 当前 SSE 先基于 MySQL 表回放事件，没有接入 Redis Stream 的实时阻塞订阅和断线续传。
 - `resume-title` 和 `resume-outline` 已校验任务状态，但还没有真实 LangGraph resume 调用。
 - arq worker 只保留配置入口，尚未注册 LangGraph 工作流任务函数。
-- Stripe、Pexels、GIPHY、Gemini、S3 等外部 provider 只完成配置入口和数据模型预留，尚未接入真实调用。
+- Stripe、Pexels、GIPHY、Gemini、S3 等外部 provider 只完成配置入口和数据模型预留，尚未接入真实调用；用户模块当前完成内部订阅快照、权益和配额初始化。
 
 ## 涉及模块
 
@@ -55,19 +56,19 @@
 ## 已执行验证
 
 - `backend/.venv/bin/python -m pytest`
-  - 结果：通过，4 个测试全部通过。
-  - 覆盖：健康检查、创作任务创建、任务详情、SSE 初始事件、取消幂等、标题恢复状态校验。
+  - 结果：通过，10 个测试全部通过。
+  - 覆盖：健康检查、注册登录、session、CSRF、用户隔离、管理员禁用、配额调整、创作任务创建、任务详情、SSE 初始事件、取消幂等、标题恢复状态校验。
 - `backend/.venv/bin/ruff check .`
   - 结果：通过。
   - 覆盖：后端应用、模型、迁移脚本和测试代码的基础静态检查。
 - `DATABASE_URL=sqlite+aiosqlite:////tmp/ai_article_creator_migration_check.sqlite backend/.venv/bin/alembic upgrade head`
   - 结果：通过，并已清理临时 SQLite 文件。
-  - 覆盖：Alembic 异步迁移入口和首个 schema 迁移可执行性。
+  - 覆盖：Alembic 异步迁移入口、首个 schema 迁移和用户模块迁移可执行性。
 
 ## 下一步建议
 
-- 接入真实注册登录和密码/JWT/Session 方案，替换开发用户占位。
-- 实现会员计划和配额服务，补齐任务创建前的额度检查与 `quota_transactions` 记录。
+- 接入真实 Stripe Checkout、Customer Portal、webhook 和 Entitlements 同步。
+- 接入邮件服务，完成邮箱验证和密码重置 token 的真实投递与消费。
 - 接入 Redis Stream，将 `article_run_events` 与实时 SSE 推送打通。
 - 建立 LangGraph 工作流骨架，把标题和大纲 HITL 状态推进到 `waiting_title`、`waiting_outline`。
 - 补充 Stripe webhook 幂等处理、Entitlements 同步和后台管理查询接口。

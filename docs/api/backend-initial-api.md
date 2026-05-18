@@ -1,6 +1,6 @@
 # 后端初始化接口文档
 
-本文档记录后端初始化阶段已落地的接口。当前鉴权仍处于开发占位态：接口通过 `get_current_user()` 注入固定开发用户 `user_dev`，后续接入注册登录和 JWT/Session 后需要替换为真实登录态。
+本文档记录后端初始化阶段已落地的创作任务接口。用户模块已接入真实 session 登录态，认证、当前用户、管理员和 CSRF 规则详见 `docs/api/user-module-api.md`。
 
 ## 通用错误结构
 
@@ -17,6 +17,10 @@
 
 常见业务错误：
 
+- `unauthenticated`：未登录或 session 无效。
+- `csrf_failed`：写请求未通过 CSRF 校验。
+- `quota_insufficient`：当前会员额度不足。
+- `feature_forbidden`：当前会员权益不支持请求的能力。
 - `run_not_found`：创作任务不存在或当前用户无权访问。
 - `invalid_run_state`：任务当前状态不允许执行该操作。
 - `article_missing`：任务关联文章缺失，属于服务端数据异常。
@@ -51,7 +55,7 @@ interface HealthResponse {
 
 ### `POST /api/articles/runs`
 
-权限要求：当前初始化阶段使用开发用户；正式环境需要登录。
+权限要求：需要登录，且需要 `X-CSRF-Token`。
 
 请求体：
 
@@ -62,7 +66,7 @@ interface HealthResponse {
   "tone": "专业但易懂",
   "target_platform": "wechat_longform",
   "expected_length": 3000,
-  "visual_preference": ["pexels", "mermaid", "nano_banana"]
+  "visual_preference": ["pexels", "mermaid", "iconify"]
 }
 ```
 
@@ -91,9 +95,10 @@ interface HealthResponse {
 行为说明：
 
 - 接口会创建 `articles` 和 `article_runs` 记录。
+- 创建前会检查当前用户状态、会员权益和文章生成配额。
+- 创建成功会扣减 `article_generation` 配额并写入 `quota_transactions`。
 - 当前任务初始状态为 `created`。
 - 同步写入一条 `run.created` 事件到 `article_run_events`，供 SSE 回放。
-- 后续接入会员配额后，创建任务前需要增加额度检查和扣减前置拦截。
 
 TypeScript 类型建议：
 
@@ -121,7 +126,7 @@ interface ArticleRunCreatedResponse {
 
 ### `GET /api/articles/runs/{run_id}`
 
-权限要求：当前初始化阶段使用开发用户；正式环境需要登录且只能访问自己的任务。
+权限要求：需要登录且只能访问自己的任务。
 
 成功响应：
 
@@ -156,7 +161,7 @@ interface ArticleRunCreatedResponse {
 
 ### `POST /api/articles/runs/{run_id}/cancel`
 
-权限要求：当前初始化阶段使用开发用户；正式环境需要登录且只能取消自己的任务。
+权限要求：需要登录，且需要 `X-CSRF-Token`，只能取消自己的任务。
 
 成功响应：
 
@@ -178,7 +183,7 @@ interface ArticleRunCreatedResponse {
 
 ### `POST /api/articles/runs/{run_id}/resume-title`
 
-权限要求：当前初始化阶段使用开发用户；正式环境需要登录且只能恢复自己的任务。
+权限要求：需要登录，且需要 `X-CSRF-Token`，只能恢复自己的任务。
 
 请求体：
 
@@ -218,7 +223,7 @@ interface ArticleRunCreatedResponse {
 
 ### `POST /api/articles/runs/{run_id}/resume-outline`
 
-权限要求：当前初始化阶段使用开发用户；正式环境需要登录且只能恢复自己的任务。
+权限要求：需要登录，且需要 `X-CSRF-Token`，只能恢复自己的任务。
 
 请求体：
 
@@ -263,7 +268,7 @@ interface ArticleRunCreatedResponse {
 
 ### `GET /api/articles/runs/{run_id}/events`
 
-权限要求：当前初始化阶段使用开发用户；正式环境需要登录且只能订阅自己的任务。
+权限要求：需要登录且只能订阅自己的任务。
 
 响应类型：`text/event-stream`
 

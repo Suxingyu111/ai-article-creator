@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import CurrentUser, get_current_user, get_db_session
+from app.api.deps import CurrentUser, get_current_user, get_db_session, require_csrf
 from app.schemas.article_runs import (
     ArticleRunCreate,
     ArticleRunCreated,
@@ -27,7 +27,12 @@ def get_article_run_service(
     return ArticleRunService(session=session, current_user=current_user)
 
 
-@router.post("", response_model=ArticleRunCreated, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=ArticleRunCreated,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_csrf)],
+)
 async def create_article_run(
     payload: ArticleRunCreate,
     service: ArticleRunService = Depends(get_article_run_service),
@@ -43,7 +48,11 @@ async def get_article_run(
     return await service.get_detail(run_id)
 
 
-@router.post("/{run_id}/cancel", response_model=ArticleRunStatusResponse)
+@router.post(
+    "/{run_id}/cancel",
+    response_model=ArticleRunStatusResponse,
+    dependencies=[Depends(require_csrf)],
+)
 async def cancel_article_run(
     run_id: str,
     service: ArticleRunService = Depends(get_article_run_service),
@@ -51,7 +60,11 @@ async def cancel_article_run(
     return await service.cancel(run_id)
 
 
-@router.post("/{run_id}/resume-title", response_model=ArticleRunStatusResponse)
+@router.post(
+    "/{run_id}/resume-title",
+    response_model=ArticleRunStatusResponse,
+    dependencies=[Depends(require_csrf)],
+)
 async def resume_title(
     run_id: str,
     payload: ResumeTitleRequest,
@@ -60,7 +73,11 @@ async def resume_title(
     return await service.resume_title(run_id, payload)
 
 
-@router.post("/{run_id}/resume-outline", response_model=ArticleRunStatusResponse)
+@router.post(
+    "/{run_id}/resume-outline",
+    response_model=ArticleRunStatusResponse,
+    dependencies=[Depends(require_csrf)],
+)
 async def resume_outline(
     run_id: str,
     payload: ResumeOutlineRequest,

@@ -1,19 +1,49 @@
 <script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { Refresh, WarningFilled } from '@element-plus/icons-vue'
+
+import {
+  adjustAdminQuota,
+  disableAdminUser,
+  enableAdminUser,
+  listAdminUsers,
+  type AdminUserListItem,
+} from '../api/admin'
 import AppShell from '../layouts/AppShell.vue'
 
-const metrics = [
-  { name: '任务总数', value: '128', trend: '+16%' },
-  { name: '成功率', value: '94.2%', trend: '+2.1%' },
-  { name: '平均耗时', value: '11m 42s', trend: '-8%' },
-  { name: '预估成本', value: '$37.40', trend: '+5%' },
-]
+const users = ref<AdminUserListItem[]>([])
+const loading = ref(false)
 
-const agents = [
-  { name: '标题 Agent', duration: '12.4s', success: '98%', cost: '$0.008' },
-  { name: '大纲 Agent', duration: '18.7s', success: '96%', cost: '$0.012' },
-  { name: '正文 Agent', duration: '248.2s', success: '92%', cost: '$0.21' },
-  { name: '配图规划 Agent', duration: '31.6s', success: '94%', cost: '$0.04' },
-]
+async function loadUsers() {
+  loading.value = true
+  try {
+    const response = await listAdminUsers()
+    users.value = response.items
+  } finally {
+    loading.value = false
+  }
+}
+
+async function disableUser(user: AdminUserListItem) {
+  await disableAdminUser(user.id, '后台手动禁用账号')
+  ElMessage.success('账号已禁用。')
+  await loadUsers()
+}
+
+async function enableUser(user: AdminUserListItem) {
+  await enableAdminUser(user.id, '后台手动恢复账号')
+  ElMessage.success('账号已恢复。')
+  await loadUsers()
+}
+
+async function compensateQuota(user: AdminUserListItem) {
+  await adjustAdminQuota(user.id, 'article_generation', 1, '后台人工补偿')
+  ElMessage.success('已补偿 1 次文章生成额度。')
+  await loadUsers()
+}
+
+onMounted(loadUsers)
 </script>
 
 <template>
@@ -23,22 +53,63 @@ const agents = [
         <p class="eyebrow">Admin</p>
         <h2>管理后台</h2>
       </div>
-      <el-tag type="info" effect="plain">开发数据</el-tag>
+      <el-button :icon="Refresh" :loading="loading" @click="loadUsers">刷新</el-button>
     </div>
 
     <div class="metric-grid">
-      <article v-for="metric in metrics" :key="metric.name" class="metric-card">
-        <span>{{ metric.name }}</span>
-        <strong>{{ metric.value }}</strong>
-        <small>{{ metric.trend }}</small>
+      <article class="metric-card">
+        <span>用户总数</span>
+        <strong>{{ users.length }}</strong>
+        <small>真实后台数据</small>
+      </article>
+      <article class="metric-card">
+        <span>活跃账号</span>
+        <strong>{{ users.filter((user) => user.status === 'active').length }}</strong>
+        <small>可登录和创作</small>
+      </article>
+      <article class="metric-card">
+        <span>管理员</span>
+        <strong>{{ users.filter((user) => user.role === 'admin').length }}</strong>
+        <small>受审计保护</small>
       </article>
     </div>
 
-    <el-table :data="agents" class="data-table">
-      <el-table-column prop="name" label="智能体" />
-      <el-table-column prop="duration" label="平均耗时" />
-      <el-table-column prop="success" label="成功率" />
-      <el-table-column prop="cost" label="单次成本" />
+    <el-table :data="users" class="data-table">
+      <el-table-column prop="email" label="邮箱" min-width="220" />
+      <el-table-column prop="display_name" label="显示名称" min-width="140" />
+      <el-table-column prop="role" label="角色" width="100" />
+      <el-table-column label="状态" width="120">
+        <template #default="{ row }">
+          <el-tag :type="row.status === 'active' ? 'success' : 'danger'" effect="plain">
+            {{ row.status }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="会员" width="120">
+        <template #default="{ row }">
+          {{ row.subscription?.plan ?? 'free' }}
+        </template>
+      </el-table-column>
+      <el-table-column label="文章额度" width="120">
+        <template #default="{ row }">
+          {{ row.quota_remaining.article_generation ?? 0 }}
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" min-width="280" align="right">
+        <template #default="{ row }">
+          <el-button size="small" @click="compensateQuota(row)">补偿额度</el-button>
+          <el-button
+            v-if="row.status === 'active'"
+            size="small"
+            type="danger"
+            :icon="WarningFilled"
+            @click="disableUser(row)"
+          >
+            禁用
+          </el-button>
+          <el-button v-else size="small" type="primary" @click="enableUser(row)">恢复</el-button>
+        </template>
+      </el-table-column>
     </el-table>
   </AppShell>
 </template>

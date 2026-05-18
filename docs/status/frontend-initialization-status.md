@@ -1,0 +1,80 @@
+# 前端项目初始化状态
+
+更新时间：2026-05-19
+
+## 已完成范围
+
+- 初始化 `frontend/` Vue 3 + Vite + TypeScript 项目。
+- 引入首版前端依赖：
+  - Vue Router：页面路由。
+  - Pinia：创作任务状态管理。
+  - Element Plus：表单、表格、按钮、标签等基础 UI。
+  - Tiptap：正文编辑器骨架。
+  - Iconify：配图策略入口图标。
+  - Vitest、jsdom、Vue Test Utils：前端单元测试基础。
+- 建立页面结构：
+  - `/login`：真实登录/注册页。
+  - `/articles`：文章库。
+  - `/articles/new`：新建创作页。
+  - `/workspace/:runId?`：创作工作台。
+  - `/editor/:articleId?`：文章编辑页。
+  - `/billing`：会员中心。
+  - `/settings`：账户设置。
+  - `/admin`：真实用户管理后台。
+- 建立 `src/api/articleRuns.ts`，对接当前后端初始化阶段的创作任务接口。
+- 建立 `src/api/auth.ts`、`src/api/admin.ts` 和 `src/stores/auth.ts`，接入真实注册登录、session 恢复、CSRF、当前用户、账户设置和管理员后台。
+- 建立 `src/stores/articleRuns.ts`，封装任务创建、读取、取消、标题恢复、大纲恢复和 SSE 连接。
+- 建立 `src/types/articleRuns.ts`，沉淀前端使用的创作任务类型。
+- 建立应用壳 `src/layouts/AppShell.vue`，统一侧边导航、顶部状态和内容容器。
+- 使用页面路由懒加载，并按组件注册 Element Plus，避免初始化阶段把全部页面和整套组件库打入首包。
+- 建立工作台组件：
+  - `AgentTimeline`
+  - `ArticleEditorPane`
+  - `AssetStrategyPanel`
+  - `QuotaPanel`
+  - `StatusPill`
+- Vite 开发服务器默认监听 `5173`，并将 `/api` 代理到 `http://127.0.0.1:8000`。
+- 增加 `frontend/.env.example`，支持通过 `VITE_API_BASE_URL` 指定后端 API 地址。
+
+## 当前业务约束
+
+- 当前登录页已接入真实注册登录，后端已替换固定开发用户 `user_dev`。
+- 会员中心的用户计划与额度面板已读取当前用户真实订阅快照和配额。
+- 管理后台已接入真实用户列表、禁用/恢复用户和配额补偿。
+- 文章库仍为前端样例数据，等待后端文章列表接口接入。
+- 创作工作台已预留真实 `runId` 加载和 SSE 连接；当未传入 `runId` 或后端不可用时，会展示样例工作台数据。
+- 标题确认和大纲确认已经接入后端初始化 API，但真实 LangGraph resume 尚未由后端实现。
+- 编辑器当前完成 Tiptap 骨架和基础排版，尚未接入文章版本保存、局部重写、素材插入、Markdown/HTML 导出。
+- Tiptap、Iconify 等依赖仍有独立分包体积，后续接入更多编辑器能力时建议继续拆分编辑器和后台模块。
+
+## 涉及模块
+
+- 前端入口：`frontend/src/main.ts`
+- 路由：`frontend/src/router/index.ts`
+- API 客户端：`frontend/src/api/`
+- 状态管理：`frontend/src/stores/articleRuns.ts`、`frontend/src/stores/auth.ts`
+- 页面：`frontend/src/views/`
+- 布局与组件：`frontend/src/layouts/`、`frontend/src/components/`
+- 类型定义：`frontend/src/types/articleRuns.ts`、`frontend/src/types/auth.ts`
+- 构建配置：`frontend/vite.config.ts`
+
+## 已执行验证
+
+- `npm run test:unit`
+  - 结果：通过，3 个测试文件、6 个测试用例全部通过。
+  - 覆盖：认证 API 客户端请求结构、CSRF 请求头、创作任务 API 客户端请求结构、结构化错误抛出、首版页面路由覆盖和路由权限元信息。
+- `npm run build`
+  - 结果：通过。
+  - 覆盖：`vue-tsc` 类型检查和 Vite 生产构建。
+- 浏览器路由验收
+  - 结果：通过。
+  - 覆盖：真实浏览器打开登录页、普通用户登录/注册、创建文章创作任务、工作台读取真实 run、SSE 显示 `run.created`、账户资料保存、管理员注册、管理员后台用户列表、禁用普通用户、配额补偿、控制台 error 检查。
+  - 截图：`output/playwright/user-module-admin.png`。
+
+## 下一步建议
+
+- 补齐文章列表、版本列表、后台指标等后端接口后，将剩余样例数据切换为真实数据。
+- 接入真实 Stripe Checkout、Customer Portal 和 webhook 同步后，完善会员中心支付入口。
+- 后端完成 Redis Stream SSE 后，增强前端事件去重、断线恢复和任务完成后的连接关闭逻辑。
+- 后端完成 LangGraph 工作流后，按真实事件渲染标题候选、大纲增量、正文增量和素材候选。
+- 接入版本保存、局部重写、素材插入、Markdown/HTML 导出和素材包下载。

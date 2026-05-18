@@ -19,4 +19,16 @@ describe('application routes', () => {
       ]),
     )
   })
+
+  it('marks workspace routes as authenticated and admin routes as admin-only', () => {
+    const byPath = new Map(routes.map((route) => [route.path, route]))
+
+    expect(byPath.get('/articles')?.meta?.requiresAuth).toBe(true)
+    expect(byPath.get('/articles/new')?.meta?.requiresAuth).toBe(true)
+    expect(byPath.get('/settings')?.meta?.requiresAuth).toBe(true)
+    expect(byPath.get('/admin')?.meta).toMatchObject({
+      requiresAuth: true,
+      requiresAdmin: true,
+    })
+  })
 })

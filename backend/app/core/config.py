@@ -25,6 +25,14 @@ class Settings(BaseSettings):
     stripe_webhook_secret: str | None = Field(
         default=None, validation_alias="STRIPE_WEBHOOK_SECRET"
     )
+    stripe_price_pro: str | None = Field(default=None, validation_alias="STRIPE_PRICE_PRO")
+    stripe_price_premium: str | None = Field(
+        default=None, validation_alias="STRIPE_PRICE_PREMIUM"
+    )
+    billing_return_url: str = Field(
+        default="http://localhost:5173/billing",
+        validation_alias="BILLING_RETURN_URL",
+    )
     s3_endpoint: str | None = Field(default=None, validation_alias="S3_ENDPOINT")
     s3_access_key_id: str | None = Field(default=None, validation_alias="S3_ACCESS_KEY_ID")
     s3_secret_access_key: str | None = Field(default=None, validation_alias="S3_SECRET_ACCESS_KEY")
@@ -32,6 +40,26 @@ class Settings(BaseSettings):
     s3_public_base_url: str | None = Field(default=None, validation_alias="S3_PUBLIC_BASE_URL")
     enable_langsmith: bool = Field(default=False, validation_alias="ENABLE_LANGSMITH")
     langsmith_api_key: str | None = Field(default=None, validation_alias="LANGSMITH_API_KEY")
+    session_cookie_name: str = Field(default="aiac_session", validation_alias="SESSION_COOKIE_NAME")
+    csrf_cookie_name: str = Field(default="aiac_csrf", validation_alias="CSRF_COOKIE_NAME")
+    cookie_secure: bool = Field(default=False, validation_alias="COOKIE_SECURE")
+    session_idle_minutes: int = Field(default=120, validation_alias="SESSION_IDLE_MINUTES")
+    session_absolute_hours: int = Field(default=336, validation_alias="SESSION_ABSOLUTE_HOURS")
+    admin_session_absolute_hours: int = Field(
+        default=8,
+        validation_alias="ADMIN_SESSION_ABSOLUTE_HOURS",
+    )
+    bootstrap_admin_email: str | None = Field(
+        default="admin@example.com",
+        validation_alias="BOOTSTRAP_ADMIN_EMAIL",
+    )
+    cors_origins: str = Field(
+        default=(
+            "http://localhost:5173,http://127.0.0.1:5173,"
+            "http://localhost:5174,http://127.0.0.1:5174"
+        ),
+        validation_alias="CORS_ORIGINS",
+    )
 
     model_config = SettingsConfigDict(
         env_file=".env",

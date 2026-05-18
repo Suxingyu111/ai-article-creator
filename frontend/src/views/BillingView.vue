@@ -2,6 +2,9 @@
 import { CreditCard, Star } from '@element-plus/icons-vue'
 import QuotaPanel from '../components/QuotaPanel.vue'
 import AppShell from '../layouts/AppShell.vue'
+import { useAuthStore } from '../stores/auth'
+
+const auth = useAuthStore()
 
 const plans = [
   { name: 'Free', price: '$0', highlight: false, features: ['基础文章额度', 'Mermaid', 'Iconify'] },
@@ -19,6 +22,12 @@ const plans = [
       </div>
       <el-button type="primary" :icon="CreditCard">打开账单门户</el-button>
     </div>
+
+    <section class="panel current-plan">
+      <span>当前计划</span>
+      <strong>{{ auth.subscription?.plan ?? 'free' }}</strong>
+      <small>{{ auth.subscription?.status ?? 'active' }}</small>
+    </section>
 
     <div class="workspace-grid two-column">
       <section class="plan-grid">

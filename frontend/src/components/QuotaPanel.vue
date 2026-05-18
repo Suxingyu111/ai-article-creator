@@ -1,26 +1,45 @@
 <script setup lang="ts">
-const quotas = [
-  { label: '文章生成', used: 4, total: 30, tone: 'teal' },
-  { label: 'AI 生图', used: 2, total: 20, tone: 'amber' },
-  { label: '图库搜索', used: 18, total: 200, tone: 'blue' },
-  { label: '高级导出', used: 1, total: 30, tone: 'rose' },
-]
+import { computed } from 'vue'
+
+import { useAuthStore } from '../stores/auth'
+
+const auth = useAuthStore()
+
+const quotaMeta = {
+  article_generation: { label: '文章生成', tone: 'teal' },
+  ai_image_generation: { label: 'AI 生图', tone: 'amber' },
+  stock_search: { label: '图库搜索', tone: 'blue' },
+  advanced_export: { label: '高级导出', tone: 'rose' },
+}
+
+const quotas = computed(() =>
+  Object.entries(quotaMeta).map(([key, meta]) => {
+    const quota = auth.quotas[key]
+    return {
+      key,
+      ...meta,
+      used: quota?.used_value ?? 0,
+      total: quota?.limit_value ?? 0,
+      remaining: quota?.remaining_value ?? 0,
+    }
+  }),
+)
 </script>
 
 <template>
   <section class="panel quota-panel">
     <div class="section-heading">
       <span>会员额度</span>
-      <el-tag effect="plain" type="success">Pro</el-tag>
+      <el-tag effect="plain" type="success">{{ auth.planLabel }}</el-tag>
     </div>
 
-    <div v-for="quota in quotas" :key="quota.label" class="quota-row">
+    <div v-for="quota in quotas" :key="quota.key" class="quota-row">
       <div class="quota-label">
         <span>{{ quota.label }}</span>
-        <strong>{{ quota.total - quota.used }}</strong>
+        <strong>{{ quota.remaining }}</strong>
       </div>
       <el-progress
-        :percentage="Math.round((quota.used / quota.total) * 100)"
+        :percentage="quota.total > 0 ? Math.round((quota.used / quota.total) * 100) : 0"
         :show-text="false"
         :stroke-width="8"
         :class="`quota-${quota.tone}`"

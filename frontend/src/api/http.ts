@@ -1,5 +1,6 @@
 const rawBaseUrl = import.meta.env.VITE_API_BASE_URL ?? ''
 const apiBaseUrl = rawBaseUrl.replace(/\/$/, '')
+let csrfToken: string | null = null
 
 export class ApiError extends Error {
   readonly code: string
@@ -21,6 +22,10 @@ export function apiUrl(path: string) {
   return `${apiBaseUrl}${path.startsWith('/') ? path : `/${path}`}`
 }
 
+export function setCsrfToken(token: string | null) {
+  csrfToken = token
+}
+
 export async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
 
@@ -28,9 +33,15 @@ export async function requestJson<T>(path: string, init: RequestInit = {}): Prom
     headers.set('Content-Type', 'application/json')
   }
 
+  const method = (init.method ?? 'GET').toUpperCase()
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && csrfToken && !headers.has('X-CSRF-Token')) {
+    headers.set('X-CSRF-Token', csrfToken)
+  }
+
   const response = await fetch(apiUrl(path), {
     ...init,
     headers,
+    credentials: 'include',
   })
 
   const payload = await parseResponse(response)

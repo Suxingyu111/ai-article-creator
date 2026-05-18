@@ -554,6 +554,49 @@ a {
   width: 100%;
 }
 
+.segmented {
+  margin-bottom: 16px;
+}
+
+.auth-note {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 14px;
+  color: var(--color-muted);
+  font-size: 13px;
+}
+
+.session-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.session-row {
+  display: grid;
+  gap: 3px;
+  padding: 10px 0;
+  border-top: 1px solid var(--color-line);
+}
+
+.session-row small,
+.current-plan small {
+  color: var(--color-muted);
+}
+
+.current-plan {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.current-plan strong {
+  font-size: 22px;
+  text-transform: uppercase;
+}
+
 .el-button {
   border-radius: 7px;
 }

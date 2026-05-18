@@ -8,9 +8,8 @@ from app.core.errors import AppError
 from app.core.identifiers import new_prefixed_id
 from app.models.articles import Article, ArticleRun
 from app.models.base import utc_now
-from app.models.enums import ArticleStatus, RunStatus, UserRole, UserStatus
+from app.models.enums import ArticleStatus, RunStatus
 from app.models.events import RunEvent
-from app.models.users import User
 from app.schemas.article_runs import (
     ArticleRunCreate,
     ArticleRunCreated,
@@ -20,6 +19,7 @@ from app.schemas.article_runs import (
     ResumeTitleRequest,
 )
 from app.schemas.events import RunEventRead
+from app.services.auth import QuotaService
 
 
 class ArticleRunService:
@@ -28,7 +28,11 @@ class ArticleRunService:
         self.current_user = current_user
 
     async def create_run(self, payload: ArticleRunCreate) -> ArticleRunCreated:
-        await self._ensure_current_user()
+        quota_service = QuotaService(session=self.session)
+        await quota_service.ensure_visual_preferences_allowed(
+            user_id=self.current_user.id,
+            visual_preference=list(payload.visual_preference),
+        )
         article = Article(
             id=new_prefixed_id("article"),
             user_id=self.current_user.id,
@@ -45,6 +49,14 @@ class ArticleRunService:
         )
         self.session.add_all([article, run])
         await self.session.flush()
+        await quota_service.consume_quota(
+            user_id=self.current_user.id,
+            quota_type="article_generation",
+            amount=1,
+            run_id=run.id,
+            reason="create_article_run",
+            idempotency_key=f"article_run:{run.id}:article_generation",
+        )
         await self._append_event(
             run_id=run.id,
             event="run.created",
@@ -174,20 +186,6 @@ class ArticleRunService:
             )
             for event in result.scalars()
         ]
-
-    async def _ensure_current_user(self) -> None:
-        user = await self.session.get(User, self.current_user.id)
-        if user is not None:
-            return
-        self.session.add(
-            User(
-                id=self.current_user.id,
-                email=self.current_user.email,
-                role=UserRole(self.current_user.role).value,
-                status=UserStatus.active.value,
-            )
-        )
-        await self.session.flush()
 
     async def _get_owned_run(self, run_id: str) -> ArticleRun:
         result = await self.session.execute(

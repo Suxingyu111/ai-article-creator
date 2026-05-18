@@ -94,8 +94,8 @@ export const useArticleRunsStore = defineStore('articleRuns', {
     connectEvents(runId: string) {
       this.disconnectEvents()
 
-      const source = new EventSource(articleRunEventsUrl(runId))
-      source.onmessage = (message) => {
+      const source = new EventSource(articleRunEventsUrl(runId), { withCredentials: true })
+      const handleMessage = (message: MessageEvent) => {
         try {
           const event = JSON.parse(message.data) as ArticleRunEvent
           this.events = [...this.events.filter((item) => item.id !== event.id), event].sort(
@@ -107,6 +107,16 @@ export const useArticleRunsStore = defineStore('articleRuns', {
       }
       source.onerror = () => {
         this.error = '事件流连接中断，稍后会自动重连。'
+      }
+      source.onmessage = handleMessage
+      for (const eventName of [
+        'run.created',
+        'run.cancelled',
+        'hitl.resumed',
+        'run.completed',
+        'run.failed',
+      ]) {
+        source.addEventListener(eventName, handleMessage)
       }
 
       this.eventSource = source

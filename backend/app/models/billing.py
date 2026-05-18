@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.identifiers import new_prefixed_id
@@ -31,6 +31,9 @@ class Subscription(TimestampMixin, Base):
 
 class UserEntitlement(Base):
     __tablename__ = "user_entitlements"
+    __table_args__ = (
+        UniqueConstraint("user_id", "lookup_key", name="uq_user_entitlements_user_id_lookup_key"),
+    )
 
     id: Mapped[str] = mapped_column(
         String(40),
@@ -51,6 +54,9 @@ class UserEntitlement(Base):
 
 class QuotaBalance(Base):
     __tablename__ = "quota_balances"
+    __table_args__ = (
+        UniqueConstraint("user_id", "quota_type", "period", name="uq_quota_balances_scope"),
+    )
 
     id: Mapped[str] = mapped_column(
         String(40),
