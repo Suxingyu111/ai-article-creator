@@ -9,6 +9,7 @@ from app.models.articles import Article, ArticleRun, ArticleVersion
 from app.models.assets import Asset
 from app.models.enums import ArticleStatus, ArticleVersionStatus
 from app.schemas.articles import (
+    ArticleAssetRead,
     ArticleDetail,
     ArticleListItem,
     ArticleListResponse,
@@ -60,6 +61,7 @@ class ArticleService:
                 status=ArticleStatus(article.status),
                 current_version_id=article.current_version_id,
                 latest_run_id=await self._latest_run_id(article.id),
+                asset_count=await self._asset_count(article.id),
                 updated_at=article.updated_at,
             )
             for article in articles
@@ -76,7 +78,10 @@ class ArticleService:
         asset_count = int(
             (
                 await self.session.execute(
-                    select(func.count(Asset.id)).where(Asset.article_id == article.id)
+                    select(func.count(Asset.id)).where(
+                        Asset.article_id == article.id,
+                        Asset.user_id == self.current_user.id,
+                    )
                 )
             ).scalar_one()
         )
@@ -101,6 +106,15 @@ class ArticleService:
             .order_by(ArticleVersion.version_no.desc())
         )
         return [serialize_version(version) for version in result.scalars()]
+
+    async def list_assets(self, article_id: str) -> list[ArticleAssetRead]:
+        article = await self._get_owned_article(article_id)
+        result = await self.session.execute(
+            select(Asset)
+            .where(Asset.article_id == article.id, Asset.user_id == self.current_user.id)
+            .order_by(Asset.created_at.desc())
+        )
+        return [serialize_asset(asset) for asset in result.scalars()]
 
     async def update_article(
         self,
@@ -141,6 +155,18 @@ class ArticleService:
         )
         return result.scalar_one_or_none()
 
+    async def _asset_count(self, article_id: str) -> int:
+        return int(
+            (
+                await self.session.execute(
+                    select(func.count(Asset.id)).where(
+                        Asset.article_id == article_id,
+                        Asset.user_id == self.current_user.id,
+                    )
+                )
+            ).scalar_one()
+        )
+
 
 def serialize_version(version: ArticleVersion) -> ArticleVersionRead:
     return ArticleVersionRead(
@@ -154,4 +180,20 @@ def serialize_version(version: ArticleVersion) -> ArticleVersionRead:
         status=ArticleVersionStatus(version.status),
         created_by=version.created_by,
         created_at=version.created_at,
+    )
+
+
+def serialize_asset(asset: Asset) -> ArticleAssetRead:
+    return ArticleAssetRead(
+        id=asset.id,
+        article_id=asset.article_id,
+        run_id=asset.run_id,
+        provider=asset.provider,
+        asset_type=asset.asset_type,
+        title=asset.title,
+        prompt=asset.prompt,
+        source_url=asset.source_url,
+        storage_url=asset.storage_url,
+        metadata=asset.metadata_json,
+        created_at=asset.created_at,
     )

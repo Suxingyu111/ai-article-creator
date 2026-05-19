@@ -31,6 +31,7 @@ describe('article run API client', () => {
       target_platform: 'wechat_longform',
       expected_length: 3000,
       visual_preference: ['pexels', 'mermaid'],
+      hitl_mode: 'required',
     })
 
     expect(fetchMock).toHaveBeenCalledWith(
@@ -44,6 +45,7 @@ describe('article run API client', () => {
           target_platform: 'wechat_longform',
           expected_length: 3000,
           visual_preference: ['pexels', 'mermaid'],
+          hitl_mode: 'required',
         }),
       }),
     )

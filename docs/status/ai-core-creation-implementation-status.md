@@ -1,6 +1,6 @@
 # AI 核心创作流程实现状态
 
-更新时间：2026-05-19
+更新时间：2026-05-20
 
 ## 已完成范围
 
@@ -15,10 +15,10 @@
   - 正文创作 Agent。
   - 配图分析 Agent。
   - 配图生成 Agent。
-- 实现 Human-in-the-loop 创作状态机：
-  - 创建任务后 worker 只生成标题候选，并在 `waiting_title` 停止。
-  - 用户确认标题后重新入队，只生成大纲，并在 `waiting_outline` 停止。
-  - 用户确认大纲后重新入队，开始正文流式生成、配图分析、配图生成和文章版本落库。
+- 实现默认自动创作闭环与可选 Human-in-the-loop 创作状态机：
+  - `hitl_mode=auto` 为默认值，创建任务后 worker 会自动选择标题、自动确认大纲，并串行完成正文、配图和文章版本落库。
+  - `hitl_mode=required` 会保留人工确认流程，标题阶段进入 `waiting_title`，大纲阶段进入 `waiting_outline`。
+  - 用户确认标题或大纲后重新入队，继续执行后续 Agent。
 - 实现正文流式事件：
   - `body.section.started`
   - `body.delta`
@@ -32,6 +32,7 @@
   - 生成 `Asset` 记录。
   - 最终 Markdown 中追加图片引用。
   - 当前未配置真实对象存储时使用本地占位 URL。
+  - 配图槽位会写入 `asset.candidates.created`、`asset.completed` 和 `asset.all_completed` 事件。
 - 实现 arq worker 任务：
   - 新增 `generate_article_run`。
   - 更新 `WorkerSettings.functions`。
@@ -47,6 +48,7 @@
   - `GET /api/articles`
   - `GET /api/articles/{article_id}`
   - `GET /api/articles/{article_id}/versions`
+  - `GET /api/articles/{article_id}/assets`
   - `PATCH /api/articles/{article_id}`
   - `POST /api/articles/{article_id}/archive`
 - 前端完成真实数据接入：
@@ -56,7 +58,8 @@
   - 工作台不再展示固定样例标题/大纲；只有收到真实 `title.candidates.created` 或 `outline.created` 事件后才展示对应确认表单内容。
   - “确认标题”“确认大纲”按钮会根据真实任务状态启用，非法状态下不会发送请求。
   - 工作台在 `run.completed`、`run.failed`、`run.cancelled` 后主动关闭 `EventSource`，避免终态任务重复重连。
-  - 编辑器页面读取文章详情和当前版本 Markdown。
+  - 文章库显示每篇文章的素材数量，并在顶部汇总当前页已落库素材。
+  - 编辑器页面读取文章详情、当前版本 Markdown 和文章素材列表。
 
 ## 涉及模块
 
@@ -86,6 +89,7 @@
 - `frontend/src/views/EditorView.vue`
 - `frontend/src/components/AgentTimeline.vue`
 - `frontend/src/components/ArticleEditorPane.vue`
+- `frontend/src/components/AssetStrategyPanel.vue`
 - `frontend/src/components/StatusPill.vue`
 - `frontend/src/main.ts`
 
@@ -127,6 +131,14 @@
   - 浏览器端到端验证重新跑通：创建任务、AI 标题候选、确认标题、AI 大纲、确认大纲、正文流式输出、文章完成和进入编辑器按钮出现；截图保存在 `output/playwright/hitl-flow/`。
   - 修复本地未启动 arq worker 时确认标题后只写入 `run.queued`、但无人消费导致大纲长期不生成的问题；本地 `.env` 已切换为 `ARTICLE_GENERATION_DISPATCH_MODE=local`，确认标题后由 API 后台任务继续生成大纲。
   - 修复浏览器刷新或离开页面时旧 SSE 长连接取消导致服务端 asyncmy 连接终止偶发报错的问题；SSE 登录态校验、历史回放和 `follow=true` 轮询都改为短会话读取，不再持有 FastAPI 请求级数据库 session，客户端断开时安静退出。
+- 2026-05-20 补充实现：
+  - 将首版默认创作策略从“必须人工确认标题/大纲”调整为 `hitl_mode=auto` 自动闭环，满足输入选题后直接生成完整文章的验收目标。
+  - 保留 `hitl_mode=required`，用户需要标题和大纲确认时仍可使用 `resume-title` 与 `resume-outline`。
+  - 新增 `hitl.required` 事件，并保留 `hitl.waiting` 兼容旧前端事件消费。
+  - 新增 `GET /api/articles/{article_id}/assets`，编辑器可读取真实素材记录；`GET /api/articles` 列表项新增 `asset_count`。
+  - 前端创建页新增确认模式选择，工作台和编辑器素材面板接入真实素材结果。
+  - 已回归 `backend/.venv/bin/ruff check backend/app backend/tests`、`backend/.venv/bin/python -m pytest`、`npm run test:unit` 和 `npm run build`。
+  - 浏览器验证使用隔离 SQLite 后端、`ARTICLE_GENERATION_DISPATCH_MODE=local` 和 Vite 前端完成注册、自动模式创建任务、5 个 Agent 串行完成、文章库展示素材统计、进入编辑器读取 Markdown 与素材列表；截图保存在 `output/browser-qa/ai-core-auto-flow/`。
 
 ## 已知限制
 

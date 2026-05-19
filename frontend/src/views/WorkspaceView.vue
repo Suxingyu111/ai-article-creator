@@ -37,6 +37,12 @@ const canConfirmOutline = computed(
   () => run.value?.status === 'waiting_outline' && outlineDraft.outline.length > 0,
 )
 const pageTitle = computed(() => run.value?.topic ?? '创作任务')
+const isHitlRequired = computed(() => run.value?.input.hitl_mode === 'required')
+const titleModeLabel = computed(() => (isHitlRequired.value ? 'Human-in-the-loop' : '自动确认'))
+const outlineModeLabel = computed(() => {
+  if (!isHitlRequired.value) return '自动确认'
+  return run.value?.status === 'waiting_outline' ? '等待确认' : 'Human-in-the-loop'
+})
 
 watch(
   () => store.titleCandidates,
@@ -132,7 +138,7 @@ async function confirmOutline() {
         <section class="panel decision-panel">
           <div class="section-heading">
             <span>标题确认</span>
-            <el-tag type="warning" effect="plain">Human-in-the-loop</el-tag>
+            <el-tag :type="isHitlRequired ? 'warning' : 'success'" effect="plain">{{ titleModeLabel }}</el-tag>
           </div>
           <el-radio-group v-if="titleOptions.length" v-model="titleDraft.selected" class="title-options">
             <el-radio v-for="option in titleOptions" :key="option.id" :value="option.title">
@@ -141,8 +147,8 @@ async function confirmOutline() {
             </el-radio>
           </el-radio-group>
           <el-empty v-else description="等待 AI 生成标题候选" :image-size="72" />
-          <el-input v-model="titleDraft.feedback" type="textarea" :rows="2" placeholder="可选：告诉 AI 大纲生成时需要注意什么" />
-          <el-button type="primary" :icon="Check" :disabled="!canConfirmTitle" @click="confirmTitle">
+          <el-input v-if="isHitlRequired" v-model="titleDraft.feedback" type="textarea" :rows="2" placeholder="可选：告诉 AI 大纲生成时需要注意什么" />
+          <el-button v-if="isHitlRequired" type="primary" :icon="Check" :disabled="!canConfirmTitle" @click="confirmTitle">
             确认标题
           </el-button>
         </section>
@@ -150,7 +156,7 @@ async function confirmOutline() {
         <section class="panel decision-panel">
           <div class="section-heading">
             <span>大纲编辑</span>
-            <el-tag type="warning" effect="plain">等待确认</el-tag>
+            <el-tag :type="isHitlRequired ? 'warning' : 'success'" effect="plain">{{ outlineModeLabel }}</el-tag>
           </div>
           <div v-if="outlineItems.length" class="outline-list">
             <div v-for="(item, index) in outlineItems" :key="index" class="outline-item">
@@ -160,8 +166,8 @@ async function confirmOutline() {
             </div>
           </div>
           <el-empty v-else description="确认标题后，AI 会生成大纲" :image-size="72" />
-          <el-input v-model="outlineDraft.feedback" type="textarea" :rows="2" placeholder="可选：确认前补充正文写作要求" />
-          <el-button type="primary" :icon="Check" :disabled="!canConfirmOutline" @click="confirmOutline">
+          <el-input v-if="isHitlRequired" v-model="outlineDraft.feedback" type="textarea" :rows="2" placeholder="可选：确认前补充正文写作要求" />
+          <el-button v-if="isHitlRequired" type="primary" :icon="Check" :disabled="!canConfirmOutline" @click="confirmOutline">
             确认大纲
           </el-button>
         </section>
@@ -177,7 +183,7 @@ async function confirmOutline() {
 
       <aside class="right-rail">
         <QuotaPanel />
-        <AssetStrategyPanel />
+        <AssetStrategyPanel :assets="store.generatedAssets" />
       </aside>
     </div>
   </AppShell>

@@ -213,6 +213,12 @@ a {
   gap: 16px;
 }
 
+.center-stack,
+.decision-panel,
+.live-stream-panel {
+  overflow: hidden;
+}
+
 .panel,
 .editor-panel,
 .metric-card,
@@ -241,7 +247,7 @@ a {
 
 .metric-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 14px;
   margin-bottom: 18px;
 }
@@ -401,6 +407,22 @@ a {
 .title-options {
   display: grid;
   gap: 8px;
+  max-width: 100%;
+}
+
+.title-options .el-radio {
+  align-items: flex-start;
+  height: auto;
+  min-width: 0;
+  white-space: normal;
+}
+
+.title-options .el-radio__label {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.45;
 }
 
 .outline-list {
@@ -507,6 +529,30 @@ a {
 }
 
 .asset-option small {
+  color: var(--color-muted);
+}
+
+.asset-result-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.asset-result {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-line);
+  border-radius: 7px;
+  background: #f7fbf8;
+}
+
+.asset-result strong {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.asset-result small {
   color: var(--color-muted);
 }
 

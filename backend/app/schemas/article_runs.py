@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.models.enums import RunStatus
 
 VisualStrategy = Literal["pexels", "mermaid", "iconify", "giphy", "svg", "nano_banana"]
+HitlMode = Literal["auto", "required"]
 
 
 class ArticleRunCreate(BaseModel):
@@ -15,6 +16,7 @@ class ArticleRunCreate(BaseModel):
     target_platform: str = Field(default="wechat_longform", max_length=64)
     expected_length: int = Field(default=3000, ge=500, le=10000)
     visual_preference: list[VisualStrategy] = Field(default_factory=list, max_length=8)
+    hitl_mode: HitlMode = "auto"
 
     model_config = ConfigDict(extra="forbid")
 

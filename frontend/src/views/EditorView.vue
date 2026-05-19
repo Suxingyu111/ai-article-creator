@@ -5,11 +5,12 @@ import { Download, DocumentCopy, FolderOpened } from '@element-plus/icons-vue'
 import ArticleEditorPane from '../components/ArticleEditorPane.vue'
 import AssetStrategyPanel from '../components/AssetStrategyPanel.vue'
 import AppShell from '../layouts/AppShell.vue'
-import { getArticle } from '../api/articles'
-import type { ArticleDetail } from '../types/articles'
+import { getArticle, listArticleAssets } from '../api/articles'
+import type { ArticleAsset, ArticleDetail } from '../types/articles'
 
 const route = useRoute()
 const article = ref<ArticleDetail | null>(null)
+const assets = ref<ArticleAsset[]>([])
 const isLoading = ref(false)
 const articleId = computed(() => String(route.params.articleId ?? ''))
 const markdown = computed(() => article.value?.current_version?.content_markdown ?? '')
@@ -23,7 +24,12 @@ onMounted(() => {
 async function loadArticle() {
   isLoading.value = true
   try {
-    article.value = await getArticle(articleId.value)
+    const [detail, assetList] = await Promise.all([
+      getArticle(articleId.value),
+      listArticleAssets(articleId.value),
+    ])
+    article.value = detail
+    assets.value = assetList
   } finally {
     isLoading.value = false
   }
@@ -46,7 +52,7 @@ async function loadArticle() {
 
     <div class="workspace-grid editor-grid">
       <ArticleEditorPane v-loading="isLoading" :markdown="markdown" />
-      <AssetStrategyPanel />
+      <AssetStrategyPanel :assets="assets" />
     </div>
   </AppShell>
 </template>

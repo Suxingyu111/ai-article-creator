@@ -1,5 +1,10 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { Icon } from '@iconify/vue'
+
+const props = defineProps<{
+  assets?: unknown[]
+}>()
 
 const strategies = [
   { name: 'Pexels', icon: 'lucide:image', state: '候选 12' },
@@ -8,6 +13,21 @@ const strategies = [
   { name: 'SVG 概念图', icon: 'lucide:panel-top', state: '模板 3' },
   { name: 'Nano Banana', icon: 'lucide:sparkles', state: 'Pro' },
 ]
+
+const assetItems = computed(() => (props.assets ?? []) as Array<Record<string, unknown>>)
+
+function assetLabel(asset: Record<string, unknown>) {
+  if (typeof asset.caption === 'string') return asset.caption
+  if (typeof asset.title === 'string') return asset.title
+  if (typeof asset.provider === 'string') return `${asset.provider} 素材`
+  return '生成素材'
+}
+
+function assetMeta(asset: Record<string, unknown>) {
+  const provider = typeof asset.provider === 'string' ? asset.provider : 'asset'
+  const status = typeof asset.storage_url === 'string' ? '已落库' : '已规划'
+  return `${provider} / ${status}`
+}
 </script>
 
 <template>
@@ -23,6 +43,13 @@ const strategies = [
         <span>{{ strategy.name }}</span>
         <small>{{ strategy.state }}</small>
       </button>
+    </div>
+
+    <div v-if="assetItems.length" class="asset-result-list">
+      <div v-for="asset in assetItems" :key="String(asset.asset_id ?? asset.id)" class="asset-result">
+        <strong>{{ assetLabel(asset) }}</strong>
+        <small>{{ assetMeta(asset) }}</small>
+      </div>
     </div>
   </section>
 </template>

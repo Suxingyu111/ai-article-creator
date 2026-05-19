@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import CurrentUser, get_current_user, get_db_session, require_csrf
 from app.models.enums import ArticleStatus
 from app.schemas.articles import (
+    ArticleAssetRead,
     ArticleDetail,
     ArticleListResponse,
     ArticleStatusResponse,
@@ -52,6 +53,14 @@ async def list_article_versions(
     service: ArticleService = Depends(get_article_service),
 ) -> list[ArticleVersionRead]:
     return await service.list_versions(article_id)
+
+
+@router.get("/{article_id}/assets", response_model=list[ArticleAssetRead])
+async def list_article_assets(
+    article_id: str,
+    service: ArticleService = Depends(get_article_service),
+) -> list[ArticleAssetRead]:
+    return await service.list_assets(article_id)
 
 
 @router.patch(

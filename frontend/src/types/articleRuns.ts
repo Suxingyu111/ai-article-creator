@@ -1,4 +1,5 @@
 export type VisualStrategy = 'pexels' | 'mermaid' | 'iconify' | 'giphy' | 'svg' | 'nano_banana'
+export type HitlMode = 'auto' | 'required'
 
 export type ArticleRunStatus =
   | 'created'
@@ -18,6 +19,7 @@ export interface ArticleRunCreateRequest {
   target_platform?: string
   expected_length?: number
   visual_preference?: VisualStrategy[]
+  hitl_mode?: HitlMode
 }
 
 export interface ArticleRunCreatedResponse {

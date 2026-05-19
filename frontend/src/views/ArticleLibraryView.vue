@@ -16,6 +16,7 @@ const filters = reactive<{ keyword: string; status: ArticleStatus | null }>({
 
 const completedCount = computed(() => articles.value.filter((item) => item.status === 'completed').length)
 const generatingCount = computed(() => articles.value.filter((item) => item.status === 'generating').length)
+const assetCount = computed(() => articles.value.reduce((sum, item) => sum + item.asset_count, 0))
 
 onMounted(() => {
   void loadArticles()
@@ -71,6 +72,11 @@ function formatTime(value: string) {
         <strong>{{ generatingCount }}</strong>
         <small>可回到工作台</small>
       </article>
+      <article class="metric-card">
+        <span>素材数量</span>
+        <strong>{{ assetCount }}</strong>
+        <small>当前页已落库素材</small>
+      </article>
     </div>
 
     <section class="table-tools">
@@ -96,6 +102,7 @@ function formatTime(value: string) {
           <StatusPill :status="row.status" />
         </template>
       </el-table-column>
+      <el-table-column prop="asset_count" label="素材" width="80" />
       <el-table-column label="更新时间" width="154">
         <template #default="{ row }">
           {{ formatTime(row.updated_at) }}

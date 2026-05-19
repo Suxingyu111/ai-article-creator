@@ -57,13 +57,10 @@ class ArticleCreationRunner:
         try:
             if run.status == RunStatus.created.value:
                 await self._run_title_phase(run, article)
-                return
             if run.status == RunStatus.running.value:
                 await self._run_outline_phase(run)
-                return
             if run.status == RunStatus.generating_body.value:
                 await self._run_body_and_asset_phase(run, article)
-                return
         except Exception as exc:
             await self.session.rollback()
             await self._mark_failed(run_id=run_id, error=exc)
@@ -90,11 +87,29 @@ class ArticleCreationRunner:
             event="title.candidates.created",
             data=title_result.model_dump(),
         )
-        await self._set_status(run, RunStatus.waiting_title)
+        if _hitl_mode(run) == "required":
+            await self._set_status(run, RunStatus.waiting_title)
+            await self._publish_hitl_required(run, hitl_type="title")
+            await self.session.commit()
+            return
+
+        selected_title = _select_title(title_result)
+        run.selected_title = selected_title
+        article.title = selected_title
+        run.state_json = {
+            **(run.state_json or {}),
+            "selected_title": selected_title,
+        }
         await self.events.publish(
             run_id=run.id,
-            event="hitl.waiting",
-            data={"run_id": run.id, "hitl": "title"},
+            event="hitl.resumed",
+            data={
+                "run_id": run.id,
+                "hitl": "title",
+                "hitl_type": "title",
+                "mode": "auto",
+                "selected_title": selected_title,
+            },
         )
         await self.session.commit()
 
@@ -116,11 +131,28 @@ class ArticleCreationRunner:
             event="outline.created",
             data=outline_result.model_dump(),
         )
-        await self._set_status(run, RunStatus.waiting_outline)
+        if _hitl_mode(run) == "required":
+            await self._set_status(run, RunStatus.waiting_outline)
+            await self._publish_hitl_required(run, hitl_type="outline")
+            await self.session.commit()
+            return
+
+        approved_outline = [item.model_dump() for item in outline_result.outline]
+        run.approved_outline_json = approved_outline
+        run.state_json = {
+            **(run.state_json or {}),
+            "approved_outline": approved_outline,
+        }
+        await self._set_status(run, RunStatus.generating_body)
         await self.events.publish(
             run_id=run.id,
-            event="hitl.waiting",
-            data={"run_id": run.id, "hitl": "outline"},
+            event="hitl.resumed",
+            data={
+                "run_id": run.id,
+                "hitl": "outline",
+                "hitl_type": "outline",
+                "mode": "auto",
+            },
         )
         await self.session.commit()
 
@@ -476,6 +508,11 @@ class ArticleCreationRunner:
                 event="asset.slot.started",
                 data={"slot_id": slot.id, "provider": slot.provider},
             )
+            await self.events.publish(
+                run_id=run.id,
+                event="asset.candidates.created",
+                data={"slot_id": slot.id, "provider": slot.provider, "count": 1},
+            )
             storage_url = f"/generated-assets/{run.id}/{slot.id}.svg"
             asset = Asset(
                 id=new_prefixed_id("asset"),
@@ -566,7 +603,7 @@ class ArticleCreationRunner:
         await self.events.publish(
             run_id=run.id,
             event="agent.started",
-            data={"agent_name": agent_name},
+            data={"agent_name": agent_name, "agent_index": _agent_index(agent_name)},
         )
 
     async def _log_agent_completed(
@@ -589,7 +626,7 @@ class ArticleCreationRunner:
         await self.events.publish(
             run_id=run.id,
             event="agent.completed",
-            data={"agent_name": agent_name},
+            data={"agent_name": agent_name, "agent_index": _agent_index(agent_name)},
         )
 
     async def _mark_failed(self, *, run_id: str, error: Exception) -> None:
@@ -606,6 +643,11 @@ class ArticleCreationRunner:
             data={"error_code": run.error_code, "error_message": run.error_message},
         )
         await self.session.commit()
+
+    async def _publish_hitl_required(self, run: ArticleRun, *, hitl_type: str) -> None:
+        data = {"run_id": run.id, "hitl": hitl_type, "hitl_type": hitl_type, "status": run.status}
+        await self.events.publish(run_id=run.id, event="hitl.required", data=data)
+        await self.events.publish(run_id=run.id, event="hitl.waiting", data=data)
 
 
 def _schema_messages(schema: type[BaseModel], task: str) -> list[dict[str, str]]:
@@ -716,6 +758,23 @@ def _select_title(title_result: TitleResult) -> str:
         if candidate.id == title_result.recommended_candidate_id:
             return candidate.title
     return title_result.candidates[0].title
+
+
+def _hitl_mode(run: ArticleRun) -> str:
+    if run.input_json.get("hitl_mode") == "required":
+        return "required"
+    return "auto"
+
+
+def _agent_index(agent_name: str) -> int:
+    order = {
+        "title_agent": 1,
+        "outline_agent": 2,
+        "body_agent": 3,
+        "asset_analysis_agent": 4,
+        "asset_generation_agent": 5,
+    }
+    return order.get(agent_name, 0)
 
 
 def _fallback_section_markdown(title: str, topic: str, key_points: list[str]) -> str:

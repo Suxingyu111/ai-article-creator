@@ -13,6 +13,7 @@ class ArticleListItem(BaseModel):
     status: ArticleStatus
     current_version_id: str | None
     latest_run_id: str | None
+    asset_count: int
     updated_at: datetime
 
 
@@ -58,3 +59,17 @@ class ArticleUpdateRequest(BaseModel):
 class ArticleStatusResponse(BaseModel):
     id: str
     status: ArticleStatus
+
+
+class ArticleAssetRead(BaseModel):
+    id: str
+    article_id: str | None
+    run_id: str | None
+    provider: str
+    asset_type: str
+    title: str | None
+    prompt: str | None
+    source_url: str | None
+    storage_url: str | None
+    metadata: dict[str, Any]
+    created_at: datetime

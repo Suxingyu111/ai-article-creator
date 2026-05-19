@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { listArticles } from './articles'
+import { listArticleAssets, listArticles } from './articles'
 
 describe('articles API client', () => {
   afterEach(() => {
@@ -17,10 +17,11 @@ describe('articles API client', () => {
               title: 'AI 如何重塑个人知识管理',
               topic: 'AI 如何改变个人知识管理',
               status: 'completed',
-              current_version_id: 'version_123',
-              latest_run_id: 'run_123',
-              updated_at: '2026-05-19T10:00:00Z',
-            },
+            current_version_id: 'version_123',
+            latest_run_id: 'run_123',
+            asset_count: 2,
+            updated_at: '2026-05-19T10:00:00Z',
+          },
           ],
           total: 1,
           page: 1,
@@ -44,5 +45,42 @@ describe('articles API client', () => {
     )
     expect(result.total).toBe(1)
     expect(result.items[0].latest_run_id).toBe('run_123')
+    expect(result.items[0].asset_count).toBe(2)
+  })
+
+  it('lists article assets for the editor asset panel', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify([
+          {
+            id: 'asset_123',
+            article_id: 'article_123',
+            run_id: 'run_123',
+            provider: 'svg',
+            asset_type: 'svg',
+            title: '知识管理行动闭环',
+            prompt: 'knowledge management loop',
+            source_url: null,
+            storage_url: '/generated-assets/run_123/asset_slot_1.svg',
+            metadata: { slot_id: 'asset_slot_1' },
+            created_at: '2026-05-19T10:00:00Z',
+          },
+        ]),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        },
+      ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await listArticleAssets('article_123')
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/api/articles/article_123/assets'),
+      expect.objectContaining({ credentials: 'include' }),
+    )
+    expect(result[0].provider).toBe('svg')
+    expect(result[0].metadata.slot_id).toBe('asset_slot_1')
   })
 })

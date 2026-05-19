@@ -8,6 +8,7 @@ export interface ArticleListItem {
   status: ArticleStatus
   current_version_id: string | null
   latest_run_id: string | null
+  asset_count: number
   updated_at: string
 }
 
@@ -49,4 +50,18 @@ export interface ArticleListQuery {
   keyword?: string | null
   page?: number
   page_size?: number
+}
+
+export interface ArticleAsset {
+  id: string
+  article_id: string | null
+  run_id: string | null
+  provider: string
+  asset_type: string
+  title: string | null
+  prompt: string | null
+  source_url: string | null
+  storage_url: string | null
+  metadata: Record<string, unknown>
+  created_at: string
 }

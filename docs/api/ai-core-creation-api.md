@@ -1,8 +1,8 @@
 # AI 核心创作流程接口文档
 
-更新时间：2026-05-19
+更新时间：2026-05-20
 
-本文档记录 AI 核心创作流程本批次新增和变更的接口行为，覆盖创作任务异步执行、Human-in-the-loop 标题/大纲确认、SSE 实时事件、文章管理和文章版本读取。用户认证、CSRF、会员权益和基础错误结构沿用 `docs/api/user-module-api.md` 与 `docs/api/backend-initial-api.md`。
+本文档记录 AI 核心创作流程本批次新增和变更的接口行为，覆盖创作任务异步执行、默认自动创作闭环、可选 Human-in-the-loop 标题/大纲确认、SSE 实时事件、文章管理、文章版本读取和素材读取。用户认证、CSRF、会员权益和基础错误结构沿用 `docs/api/user-module-api.md` 与 `docs/api/backend-initial-api.md`。
 
 ## 通用权限规则
 
@@ -17,13 +17,16 @@
 
 权限要求：需要登录，且需要 `X-CSRF-Token`。
 
-本接口在原有创建 `articles`、`article_runs`、扣减 `article_generation` 配额、写入 `run.created` 的基础上，新增异步生成任务派发能力。
+本接口在原有创建 `articles`、`article_runs`、扣减 `article_generation` 配额、写入 `run.created` 的基础上，新增异步生成任务派发能力。请求体新增 `hitl_mode`，默认值为 `auto`：
+
+- `auto`：标题和大纲由系统自动选择/确认，worker 会串行执行标题、大纲、正文、配图分析、配图生成和文章版本落库。
+- `required`：标题和大纲都需要用户确认，worker 会分别停在 `waiting_title` 与 `waiting_outline`。
 
 当 `ARTICLE_GENERATION_DISPATCH_MODE=local` 时：
 
 - 创建任务或用户确认后会写入 `run.queued` 事件。
 - FastAPI 在响应返回后用后台任务继续执行 `generate_article_run`。
-- 本地开发不需要单独启动 arq worker，也能完成标题、大纲和正文流式流程。
+- 本地开发不需要单独启动 arq worker，也能完成默认自动闭环和 `required` 模式下的确认后续执行。
 - 后台任务仍会使用新的数据库 session，不占用原请求事务。
 
 当 `ARTICLE_GENERATION_DISPATCH_MODE=arq` 时：
@@ -32,7 +35,7 @@
 - arq job id 为 `article-run:{run_id}:{status}:{random}`；每个 HITL 阶段都会使用新的 job id，避免 arq 将确认后的后续阶段误判为重复任务。
 - 系统写入 `run.queued` 事件。
 - 接口仍快速返回，不等待 AI 生成完成。
-- worker 首次只执行标题生成 Agent，并在生成 `title.candidates.created` 后把任务状态置为 `waiting_title`。
+- `hitl_mode=auto` 时 worker 默认一口气完成 5 个智能体流程；`hitl_mode=required` 时 worker 首次只执行标题生成 Agent，并在生成 `title.candidates.created` 后把任务状态置为 `waiting_title`。
 
 当 `ARTICLE_GENERATION_DISPATCH_MODE=disabled` 时：
 
@@ -50,7 +53,25 @@
 }
 ```
 
+TypeScript 类型建议：
+
+```ts
+type HitlMode = "auto" | "required";
+
+interface ArticleRunCreateRequest {
+  topic: string;
+  audience?: string | null;
+  tone?: string | null;
+  target_platform?: string;
+  expected_length?: number;
+  visual_preference?: Array<"pexels" | "mermaid" | "iconify" | "giphy" | "svg" | "nano_banana">;
+  hitl_mode?: HitlMode;
+}
+```
+
 ## Human-in-the-loop 确认接口
+
+以下两个接口只在创建任务时传入 `hitl_mode=required`，并且任务已经进入对应等待状态时使用。默认 `hitl_mode=auto` 的任务会自动确认标题和大纲，不需要前端调用确认接口。
 
 ### `POST /api/articles/runs/{run_id}/resume-title`
 
@@ -208,10 +229,11 @@ const source = new EventSource(`/api/articles/runs/${runId}/events?follow=true`,
 | `run.queued` | 任务已派发到 arq 队列。 |
 | `run.started` | worker 已开始执行。 |
 | `run.status.changed` | 任务状态发生变化。 |
-| `hitl.waiting` | 任务进入用户确认等待阶段，`data.hitl` 为 `title` 或 `outline`。 |
-| `hitl.resumed` | 用户已确认标题或大纲，任务继续执行。 |
-| `agent.started` | 某个智能体开始执行。 |
-| `agent.completed` | 某个智能体执行完成。 |
+| `hitl.required` | 任务进入用户确认等待阶段，`data.hitl_type` 为 `title` 或 `outline`。 |
+| `hitl.waiting` | 兼容旧前端的确认等待事件，字段与 `hitl.required` 一致。 |
+| `hitl.resumed` | 用户确认标题/大纲，或 `auto` 模式下系统自动确认后，任务继续执行。 |
+| `agent.started` | 某个智能体开始执行，包含 `agent_name` 和 `agent_index`。 |
+| `agent.completed` | 某个智能体执行完成，包含 `agent_name` 和 `agent_index`。 |
 | `title.candidates.created` | 标题候选已生成。 |
 | `outline.created` | 大纲已生成。 |
 | `body.section.started` | 正文章节开始生成。 |
@@ -220,6 +242,7 @@ const source = new EventSource(`/api/articles/runs/${runId}/events?follow=true`,
 | `body.completed` | 正文全部生成完成。 |
 | `asset.plan.created` | 配图计划已生成。 |
 | `asset.slot.started` | 某个配图槽开始处理。 |
+| `asset.candidates.created` | 某个配图槽候选素材已生成或完成本地占位候选。 |
 | `asset.completed` | 某个素材已生成或持久化。 |
 | `asset.all_completed` | 所有素材处理完成。 |
 | `article.version.created` | 文章版本已创建。 |
@@ -254,6 +277,7 @@ const source = new EventSource(`/api/articles/runs/${runId}/events?follow=true`,
       "status": "completed",
       "current_version_id": "version_123",
       "latest_run_id": "run_123",
+      "asset_count": 1,
       "updated_at": "2026-05-19T10:00:00Z"
     }
   ],
@@ -275,6 +299,7 @@ interface ArticleListItem {
   status: ArticleStatus;
   current_version_id: string | null;
   latest_run_id: string | null;
+  asset_count: number;
   updated_at: string;
 }
 ```
@@ -326,6 +351,54 @@ interface ArticleListItem {
 权限要求：需要登录，只能访问自己的文章。
 
 返回文章版本列表，按 `version_no` 降序排列。
+
+### `GET /api/articles/{article_id}/assets`
+
+权限要求：需要登录，只能访问自己的文章素材。
+
+返回文章关联素材列表，按创建时间倒序排列。素材查询必须同时校验 `article_id` 归属和素材 `user_id`，不能通过素材记录访问其他用户资源。
+
+成功响应：
+
+```json
+[
+  {
+    "id": "asset_123",
+    "article_id": "article_123",
+    "run_id": "run_123",
+    "provider": "svg",
+    "asset_type": "svg",
+    "title": "知识管理行动闭环",
+    "prompt": "knowledge management loop",
+    "source_url": null,
+    "storage_url": "/generated-assets/run_123/asset_slot_1.svg",
+    "metadata": {
+      "slot_id": "asset_slot_1",
+      "alt_text": "AI 帮助知识管理形成行动闭环",
+      "caption": "AI 让知识管理从信息堆积转向行动闭环。"
+    },
+    "created_at": "2026-05-19T10:00:00Z"
+  }
+]
+```
+
+TypeScript 类型建议：
+
+```ts
+interface ArticleAsset {
+  id: string;
+  article_id: string | null;
+  run_id: string | null;
+  provider: string;
+  asset_type: string;
+  title: string | null;
+  prompt: string | null;
+  source_url: string | null;
+  storage_url: string | null;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+```
 
 ### `PATCH /api/articles/{article_id}`
 

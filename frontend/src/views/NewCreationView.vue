@@ -19,6 +19,7 @@ const form = reactive<ArticleRunCreateRequest>({
   target_platform: 'wechat_longform',
   expected_length: 3000,
   visual_preference: ['pexels', 'mermaid', 'iconify'],
+  hitl_mode: 'auto',
 })
 
 const visualOptions: Array<{ label: string; value: VisualStrategy }> = [
@@ -50,7 +51,7 @@ async function submit() {
             <p class="eyebrow">New Run</p>
             <h2>新建图文创作</h2>
           </div>
-          <el-tag effect="plain">HITL 两处暂停</el-tag>
+          <el-tag effect="plain">{{ form.hitl_mode === 'auto' ? '自动闭环' : '人工确认' }}</el-tag>
         </div>
 
         <el-form label-position="top" @submit.prevent="submit">
@@ -87,6 +88,12 @@ async function submit() {
                 {{ option.label }}
               </el-checkbox-button>
             </el-checkbox-group>
+          </el-form-item>
+          <el-form-item label="确认模式">
+            <el-radio-group v-model="form.hitl_mode">
+              <el-radio-button value="auto">自动生成完整文章</el-radio-button>
+              <el-radio-button value="required">标题和大纲需确认</el-radio-button>
+            </el-radio-group>
           </el-form-item>
           <el-button type="primary" :icon="MagicStick" :loading="store.isCreating" @click="submit">
             创建任务
