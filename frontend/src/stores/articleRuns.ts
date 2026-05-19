@@ -15,6 +15,7 @@ import type {
   ArticleRunStatusResponse,
   ResumeOutlineRequest,
   ResumeTitleRequest,
+  TitleCandidate,
 } from '../types/articleRuns'
 
 interface ArticleRunState {
@@ -25,6 +26,10 @@ interface ArticleRunState {
   isLoading: boolean
   error: string | null
   eventSource: EventSource | null
+  streamingMarkdown: string
+  titleCandidates: TitleCandidate[]
+  generatedOutline: ResumeOutlineRequest['outline']
+  generatedAssets: Array<Record<string, unknown>>
 }
 
 export const useArticleRunsStore = defineStore('articleRuns', {
@@ -36,6 +41,10 @@ export const useArticleRunsStore = defineStore('articleRuns', {
     isLoading: false,
     error: null,
     eventSource: null,
+    streamingMarkdown: '',
+    titleCandidates: [],
+    generatedOutline: [],
+    generatedAssets: [],
   }),
 
   actions: {
@@ -80,39 +89,95 @@ export const useArticleRunsStore = defineStore('articleRuns', {
     },
 
     async resumeTitle(runId: string, payload: ResumeTitleRequest) {
-      const result = await resumeArticleTitle(runId, payload)
-      this.patchStatus(result)
-      return result
+      try {
+        const result = await resumeArticleTitle(runId, payload)
+        this.patchStatus(result)
+        if (this.currentRun?.run_id === runId) {
+          this.currentRun = {
+            ...this.currentRun,
+            selected_title: payload.selected_title,
+            title: payload.selected_title,
+          }
+        }
+        return result
+      } catch (error) {
+        this.error = normalizeError(error)
+        throw error
+      }
     },
 
     async resumeOutline(runId: string, payload: ResumeOutlineRequest) {
-      const result = await resumeArticleOutline(runId, payload)
-      this.patchStatus(result)
-      return result
+      try {
+        const result = await resumeArticleOutline(runId, payload)
+        this.patchStatus(result)
+        if (this.currentRun?.run_id === runId) {
+          this.currentRun = {
+            ...this.currentRun,
+            approved_outline: payload.outline,
+          }
+        }
+        return result
+      } catch (error) {
+        this.error = normalizeError(error)
+        throw error
+      }
     },
 
     connectEvents(runId: string) {
       this.disconnectEvents()
+      this.events = []
+      this.streamingMarkdown = ''
+      this.titleCandidates = []
+      this.generatedOutline = []
+      this.generatedAssets = []
 
       const source = new EventSource(articleRunEventsUrl(runId), { withCredentials: true })
       const handleMessage = (message: MessageEvent) => {
         try {
           const event = JSON.parse(message.data) as ArticleRunEvent
-          this.events = [...this.events.filter((item) => item.id !== event.id), event].sort(
-            (left, right) => left.sequence - right.sequence,
-          )
+          if (this.events.some((item) => item.id === event.id)) {
+            return
+          }
+
+          this.events = [...this.events, event].sort((left, right) => left.sequence - right.sequence)
+          this.applyRunEvent(event)
+          if (isTerminalEvent(event)) {
+            this.disconnectEvents()
+          }
         } catch {
           this.error = '事件流数据解析失败。'
         }
       }
       source.onerror = () => {
+        if (this.currentRun && ['completed', 'failed', 'cancelled'].includes(this.currentRun.status)) {
+          this.disconnectEvents()
+          return
+        }
+
         this.error = '事件流连接中断，稍后会自动重连。'
       }
       source.onmessage = handleMessage
       for (const eventName of [
         'run.created',
+        'run.queued',
+        'run.started',
+        'run.status.changed',
         'run.cancelled',
         'hitl.resumed',
+        'hitl.waiting',
+        'agent.started',
+        'agent.completed',
+        'title.candidates.created',
+        'outline.created',
+        'body.section.started',
+        'body.delta',
+        'body.section.completed',
+        'body.completed',
+        'asset.plan.created',
+        'asset.slot.started',
+        'asset.completed',
+        'asset.all_completed',
+        'article.version.created',
         'run.completed',
         'run.failed',
       ]) {
@@ -135,6 +200,66 @@ export const useArticleRunsStore = defineStore('articleRuns', {
         }
       }
     },
+
+    applyRunEvent(event: ArticleRunEvent) {
+      if (event.event === 'run.status.changed') {
+        const nextStatus = event.data.to_status
+        if (typeof nextStatus === 'string' && this.currentRun) {
+          this.currentRun = {
+            ...this.currentRun,
+            status: nextStatus as ArticleRunDetail['status'],
+          }
+        }
+      }
+      if (event.event === 'title.candidates.created') {
+        const candidates = event.data.candidates
+        if (Array.isArray(candidates)) {
+          this.titleCandidates = candidates as TitleCandidate[]
+        }
+      }
+      if (event.event === 'outline.created') {
+        const outline = event.data.outline
+        if (Array.isArray(outline)) {
+          this.generatedOutline = outline as ResumeOutlineRequest['outline']
+        }
+      }
+      if (event.event === 'hitl.resumed' && this.currentRun) {
+        if (event.data.hitl === 'title' && typeof event.data.selected_title === 'string') {
+          this.currentRun = {
+            ...this.currentRun,
+            selected_title: event.data.selected_title,
+            title: event.data.selected_title,
+          }
+        }
+        if (event.data.hitl === 'outline') {
+          this.currentRun = {
+            ...this.currentRun,
+            approved_outline: this.generatedOutline,
+          }
+        }
+      }
+      if (event.event === 'body.delta' && typeof event.data.delta === 'string') {
+        this.streamingMarkdown += event.data.delta
+      }
+      if (event.event === 'asset.completed') {
+        this.generatedAssets = [...this.generatedAssets, event.data]
+      }
+      if (event.event === 'run.completed' && this.currentRun) {
+        this.currentRun = {
+          ...this.currentRun,
+          status: 'completed',
+        }
+      }
+      if (event.event === 'run.failed' && this.currentRun) {
+        this.currentRun = {
+          ...this.currentRun,
+          status: 'failed',
+          error_code: typeof event.data.error_code === 'string' ? event.data.error_code : null,
+          error_message:
+            typeof event.data.error_message === 'string' ? event.data.error_message : null,
+        }
+      }
+    },
   },
 })
 
@@ -154,4 +279,8 @@ function normalizeError(error: unknown) {
   }
 
   return '请求失败，请稍后重试。'
+}
+
+function isTerminalEvent(event: ArticleRunEvent) {
+  return ['run.completed', 'run.failed', 'run.cancelled'].includes(event.event)
 }

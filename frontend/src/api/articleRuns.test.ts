@@ -34,7 +34,7 @@ describe('article run API client', () => {
     })
 
     expect(fetchMock).toHaveBeenCalledWith(
-      '/api/articles/runs',
+      expect.stringContaining('/api/articles/runs'),
       expect.objectContaining({
         method: 'POST',
         body: JSON.stringify({

@@ -1,0 +1,60 @@
+from datetime import datetime
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.models.enums import ArticleStatus, ArticleVersionStatus
+
+
+class ArticleListItem(BaseModel):
+    id: str
+    title: str | None
+    topic: str
+    status: ArticleStatus
+    current_version_id: str | None
+    latest_run_id: str | None
+    updated_at: datetime
+
+
+class ArticleListResponse(BaseModel):
+    items: list[ArticleListItem]
+    total: int
+    page: int
+    page_size: int
+
+
+class ArticleVersionRead(BaseModel):
+    id: str
+    article_id: str
+    version_no: int
+    title: str | None
+    outline: dict[str, Any] | list[Any] | None
+    content_json: dict[str, Any] | None
+    content_markdown: str | None
+    status: ArticleVersionStatus
+    created_by: str
+    created_at: datetime
+
+
+class ArticleDetail(BaseModel):
+    id: str
+    title: str | None
+    topic: str
+    status: ArticleStatus
+    current_version_id: str | None
+    current_version: ArticleVersionRead | None
+    latest_run_id: str | None
+    asset_count: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class ArticleUpdateRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=255)
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class ArticleStatusResponse(BaseModel):
+    id: str
+    status: ArticleStatus

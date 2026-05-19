@@ -1,5 +1,5 @@
 const rawBaseUrl = import.meta.env.VITE_API_BASE_URL ?? ''
-const apiBaseUrl = rawBaseUrl.replace(/\/$/, '')
+const apiBaseUrl = normalizeApiBaseUrl(rawBaseUrl, undefined, import.meta.env.DEV)
 let csrfToken: string | null = null
 
 export class ApiError extends Error {
@@ -85,4 +85,43 @@ function asErrorPayload(payload: unknown) {
     code: 'request_failed',
     detail: '请求失败，请稍后重试。',
   }
+}
+
+export function normalizeApiBaseUrl(
+  value: string,
+  pageHost = typeof window === 'undefined' ? '' : window.location.hostname,
+  useDevProxy = false,
+) {
+  const trimmed = value.replace(/\/$/, '')
+  if (!trimmed || !pageHost) {
+    return trimmed
+  }
+
+  try {
+    const apiUrl = new URL(trimmed)
+    if (useDevProxy && isLoopbackHost(pageHost) && isLoopbackHost(apiUrl.hostname)) {
+      return ''
+    }
+
+    if (isLoopbackHostPair(pageHost, apiUrl.hostname)) {
+      apiUrl.hostname = pageHost
+      return apiUrl.toString().replace(/\/$/, '')
+    }
+  } catch {
+    return trimmed
+  }
+
+  return trimmed
+}
+
+function isLoopbackHostPair(pageHost: string, apiHost: string) {
+  if (pageHost === apiHost) {
+    return false
+  }
+
+  return isLoopbackHost(pageHost) && isLoopbackHost(apiHost)
+}
+
+function isLoopbackHost(host: string) {
+  return ['localhost', '127.0.0.1', '::1', '[::1]'].includes(host)
 }

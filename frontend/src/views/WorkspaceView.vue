@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Check, Close, Refresh } from '@element-plus/icons-vue'
+import { Check, Close, EditPen, Refresh } from '@element-plus/icons-vue'
 
 import AgentTimeline from '../components/AgentTimeline.vue'
 import ArticleEditorPane from '../components/ArticleEditorPane.vue'
@@ -17,42 +17,43 @@ const route = useRoute()
 const store = useArticleRunsStore()
 
 const titleDraft = reactive({
-  selected: 'AI 如何重塑个人知识管理：从信息收藏到智能行动',
-  feedback: '强调行动价值。',
+  selected: '',
+  feedback: '',
 })
 
 const outlineDraft = reactive<{ outline: OutlineItem[]; feedback: string }>({
-  outline: [
-    { title: '为什么传统知识管理正在失效', goal: '引出痛点', expected_words: 600 },
-    { title: 'AI 介入后的三层变化', goal: '解释能力变化', expected_words: 900 },
-    { title: '从工具堆叠到行动闭环', goal: '给出实践路径', expected_words: 900 },
-  ],
-  feedback: '保留实践章节。',
+  outline: [],
+  feedback: '',
 })
 
-const demoRun = computed<ArticleRunDetail>(() => ({
-  run_id: 'run_demo',
-  article_id: 'article_demo',
-  topic: 'AI 如何改变个人知识管理',
-  title: null,
-  status: 'waiting_title',
-  input: {
-    topic: 'AI 如何改变个人知识管理',
-    expected_length: 3000,
-    visual_preference: ['pexels', 'mermaid', 'iconify'],
-  },
-  selected_title: null,
-  approved_outline: null,
-  started_at: null,
-  completed_at: null,
-  created_at: '2026-05-18T22:00:00Z',
-  updated_at: '2026-05-18T22:00:00Z',
-  error_code: null,
-  error_message: null,
-}))
-
-const run = computed(() => store.currentRun ?? demoRun.value)
+const run = computed<ArticleRunDetail | null>(() => store.currentRun)
 const runId = computed(() => String(route.params.runId ?? ''))
+const titleOptions = computed(() => store.titleCandidates)
+const outlineItems = computed(() => outlineDraft.outline)
+const canConfirmTitle = computed(
+  () => run.value?.status === 'waiting_title' && Boolean(titleDraft.selected.trim()),
+)
+const canConfirmOutline = computed(
+  () => run.value?.status === 'waiting_outline' && outlineDraft.outline.length > 0,
+)
+const pageTitle = computed(() => run.value?.topic ?? '创作任务')
+
+watch(
+  () => store.titleCandidates,
+  (candidates) => {
+    if (candidates[0]) {
+      titleDraft.selected = candidates[0].title
+    }
+  },
+)
+
+watch(
+  () => store.generatedOutline,
+  (outline) => {
+    outlineDraft.outline = outline.map((item) => ({ ...item }))
+  },
+  { deep: true },
+)
 
 onMounted(async () => {
   if (!runId.value) return
@@ -61,7 +62,7 @@ onMounted(async () => {
     await store.load(runId.value)
     store.connectEvents(runId.value)
   } catch {
-    ElMessage.warning(store.error ?? '暂未读取到真实任务，已显示工作台样例。')
+    ElMessage.warning(store.error ?? '暂未读取到真实任务。')
   }
 })
 
@@ -70,31 +71,38 @@ onBeforeUnmount(() => {
 })
 
 async function confirmTitle() {
-  if (!runId.value) {
-    ElMessage.info('当前是样例工作台。')
+  if (!runId.value || !canConfirmTitle.value) {
     return
   }
 
-  await store.resumeTitle(runId.value, {
-    selected_title: titleDraft.selected,
-    source_candidate_id: 'title_1',
-    user_edited: true,
-    feedback: titleDraft.feedback,
-  })
-  ElMessage.success('标题已确认。')
+  const selectedCandidate = titleOptions.value.find((option) => option.title === titleDraft.selected)
+  try {
+    await store.resumeTitle(runId.value, {
+      selected_title: titleDraft.selected,
+      source_candidate_id: selectedCandidate?.id ?? null,
+      user_edited: selectedCandidate?.title !== titleDraft.selected,
+      feedback: titleDraft.feedback || null,
+    })
+    ElMessage.success('标题已确认，正在生成大纲。')
+  } catch {
+    ElMessage.error(store.error ?? '标题确认失败。')
+  }
 }
 
 async function confirmOutline() {
-  if (!runId.value) {
-    ElMessage.info('当前是样例工作台。')
+  if (!runId.value || !canConfirmOutline.value) {
     return
   }
 
-  await store.resumeOutline(runId.value, {
-    outline: outlineDraft.outline,
-    feedback: outlineDraft.feedback,
-  })
-  ElMessage.success('大纲已确认。')
+  try {
+    await store.resumeOutline(runId.value, {
+      outline: outlineItems.value.map((item) => ({ ...item })),
+      feedback: outlineDraft.feedback || null,
+    })
+    ElMessage.success('大纲已确认，正在流式生成正文。')
+  } catch {
+    ElMessage.error(store.error ?? '大纲确认失败。')
+  }
 }
 </script>
 
@@ -103,12 +111,15 @@ async function confirmOutline() {
     <div class="page-header">
       <div>
         <p class="eyebrow">Creation Workspace</p>
-        <h2>{{ run.topic }}</h2>
+        <h2>{{ pageTitle }}</h2>
       </div>
       <div class="page-actions">
-        <StatusPill :status="run.status" />
+        <StatusPill v-if="run" :status="run.status" />
         <el-button :icon="Refresh" @click="runId && store.load(runId)">同步</el-button>
         <el-button :icon="Close" plain @click="runId && store.cancel(runId)">取消</el-button>
+        <RouterLink v-if="run?.status === 'completed'" :to="`/editor/${run.article_id}`">
+          <el-button type="primary" :icon="EditPen">进入编辑器</el-button>
+        </RouterLink>
       </div>
     </div>
 
@@ -123,16 +134,17 @@ async function confirmOutline() {
             <span>标题确认</span>
             <el-tag type="warning" effect="plain">Human-in-the-loop</el-tag>
           </div>
-          <el-radio-group v-model="titleDraft.selected" class="title-options">
-            <el-radio value="AI 如何重塑个人知识管理：从信息收藏到智能行动">
-              AI 如何重塑个人知识管理：从信息收藏到智能行动
-            </el-radio>
-            <el-radio value="停止囤积资料：用 AI 建立个人知识行动系统">
-              停止囤积资料：用 AI 建立个人知识行动系统
+          <el-radio-group v-if="titleOptions.length" v-model="titleDraft.selected" class="title-options">
+            <el-radio v-for="option in titleOptions" :key="option.id" :value="option.title">
+              {{ option.title }}
+              <small>{{ option.style }} / {{ option.reason }}</small>
             </el-radio>
           </el-radio-group>
-          <el-input v-model="titleDraft.feedback" type="textarea" :rows="2" />
-          <el-button type="primary" :icon="Check" @click="confirmTitle">确认标题</el-button>
+          <el-empty v-else description="等待 AI 生成标题候选" :image-size="72" />
+          <el-input v-model="titleDraft.feedback" type="textarea" :rows="2" placeholder="可选：告诉 AI 大纲生成时需要注意什么" />
+          <el-button type="primary" :icon="Check" :disabled="!canConfirmTitle" @click="confirmTitle">
+            确认标题
+          </el-button>
         </section>
 
         <section class="panel decision-panel">
@@ -140,18 +152,27 @@ async function confirmOutline() {
             <span>大纲编辑</span>
             <el-tag type="warning" effect="plain">等待确认</el-tag>
           </div>
-          <div class="outline-list">
-            <div v-for="(item, index) in outlineDraft.outline" :key="index" class="outline-item">
+          <div v-if="outlineItems.length" class="outline-list">
+            <div v-for="(item, index) in outlineItems" :key="index" class="outline-item">
               <el-input v-model="item.title" />
               <el-input v-model="item.goal" />
               <el-input-number v-model="item.expected_words" :min="50" :max="5000" />
             </div>
           </div>
-          <el-input v-model="outlineDraft.feedback" type="textarea" :rows="2" />
-          <el-button type="primary" :icon="Check" @click="confirmOutline">确认大纲</el-button>
+          <el-empty v-else description="确认标题后，AI 会生成大纲" :image-size="72" />
+          <el-input v-model="outlineDraft.feedback" type="textarea" :rows="2" placeholder="可选：确认前补充正文写作要求" />
+          <el-button type="primary" :icon="Check" :disabled="!canConfirmOutline" @click="confirmOutline">
+            确认大纲
+          </el-button>
         </section>
 
-        <ArticleEditorPane />
+        <section class="panel live-stream-panel">
+          <div class="section-heading">
+            <span>正文流式生成</span>
+            <el-tag effect="plain">{{ store.streamingMarkdown.length }} 字符</el-tag>
+          </div>
+          <ArticleEditorPane :markdown="store.streamingMarkdown" />
+        </section>
       </section>
 
       <aside class="right-rail">

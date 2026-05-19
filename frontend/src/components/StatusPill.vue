@@ -2,7 +2,7 @@
 import type { ArticleRunStatus } from '../types/articleRuns'
 
 const props = defineProps<{
-  status: ArticleRunStatus | 'draft' | 'published' | 'idle'
+  status: ArticleRunStatus | 'draft' | 'generating' | 'published' | 'archived' | 'idle'
 }>()
 
 const statusMap: Record<string, { label: string; type: 'primary' | 'success' | 'warning' | 'info' | 'danger' }> = {
@@ -16,6 +16,8 @@ const statusMap: Record<string, { label: string; type: 'primary' | 'success' | '
   failed: { label: '失败', type: 'danger' },
   cancelled: { label: '已取消', type: 'info' },
   draft: { label: '草稿', type: 'info' },
+  generating: { label: '生成中', type: 'primary' },
+  archived: { label: '已归档', type: 'info' },
   published: { label: '可发布', type: 'success' },
   idle: { label: '待启动', type: 'info' },
 }

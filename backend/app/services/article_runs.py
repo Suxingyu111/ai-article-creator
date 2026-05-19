@@ -1,9 +1,13 @@
 from typing import Any
+from uuid import uuid4
 
+from arq.connections import RedisSettings, create_pool
+from fastapi import BackgroundTasks
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentUser
+from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.identifiers import new_prefixed_id
 from app.models.articles import Article, ArticleRun
@@ -20,6 +24,7 @@ from app.schemas.article_runs import (
 )
 from app.schemas.events import RunEventRead
 from app.services.auth import QuotaService
+from app.workers.article_generation import generate_article_run
 
 
 class ArticleRunService:
@@ -27,7 +32,12 @@ class ArticleRunService:
         self.session = session
         self.current_user = current_user
 
-    async def create_run(self, payload: ArticleRunCreate) -> ArticleRunCreated:
+    async def create_run(
+        self,
+        payload: ArticleRunCreate,
+        *,
+        background_tasks: BackgroundTasks | None = None,
+    ) -> ArticleRunCreated:
         quota_service = QuotaService(session=self.session)
         await quota_service.ensure_visual_preferences_allowed(
             user_id=self.current_user.id,
@@ -62,6 +72,7 @@ class ArticleRunService:
             event="run.created",
             data={"run_id": run.id, "article_id": article.id, "status": run.status},
         )
+        await self._dispatch_generation(run, background_tasks=background_tasks)
         await self.session.commit()
         return ArticleRunCreated(
             run_id=run.id,
@@ -120,16 +131,36 @@ class ArticleRunService:
         self,
         run_id: str,
         payload: ResumeTitleRequest,
+        *,
+        background_tasks: BackgroundTasks | None = None,
     ) -> ArticleRunStatusResponse:
         run = await self._get_owned_run(run_id)
         if run.status != RunStatus.waiting_title.value:
             self._raise_invalid_state(run, expected=RunStatus.waiting_title)
+        article = await self.session.get(Article, run.article_id)
+        if article is None:
+            raise AppError(
+                status_code=500,
+                code="article_missing",
+                detail="创作任务关联的文章不存在。",
+            )
+        previous = run.status
         run.selected_title = payload.selected_title
+        article.title = payload.selected_title
         run.state_json = {
             **(run.state_json or {}),
             "title_feedback": payload.model_dump(mode="json"),
         }
         run.status = RunStatus.running.value
+        await self._append_event(
+            run_id=run.id,
+            event="run.status.changed",
+            data={
+                "run_id": run.id,
+                "from_status": previous,
+                "to_status": run.status,
+            },
+        )
         await self._append_event(
             run_id=run.id,
             event="hitl.resumed",
@@ -139,17 +170,20 @@ class ArticleRunService:
                 "selected_title": payload.selected_title,
             },
         )
-        await self.session.commit()
+        await self._dispatch_generation(run, background_tasks=background_tasks)
         return self._status_response(run)
 
     async def resume_outline(
         self,
         run_id: str,
         payload: ResumeOutlineRequest,
+        *,
+        background_tasks: BackgroundTasks | None = None,
     ) -> ArticleRunStatusResponse:
         run = await self._get_owned_run(run_id)
         if run.status != RunStatus.waiting_outline.value:
             self._raise_invalid_state(run, expected=RunStatus.waiting_outline)
+        previous = run.status
         outline = [item.model_dump(mode="json") for item in payload.outline]
         run.approved_outline_json = outline
         run.state_json = {
@@ -162,10 +196,19 @@ class ArticleRunService:
         run.status = RunStatus.generating_body.value
         await self._append_event(
             run_id=run.id,
+            event="run.status.changed",
+            data={
+                "run_id": run.id,
+                "from_status": previous,
+                "to_status": run.status,
+            },
+        )
+        await self._append_event(
+            run_id=run.id,
             event="hitl.resumed",
             data={"run_id": run.id, "hitl": "outline"},
         )
-        await self.session.commit()
+        await self._dispatch_generation(run, background_tasks=background_tasks)
         return self._status_response(run)
 
     async def list_events(self, run_id: str) -> list[RunEventRead]:
@@ -186,6 +229,41 @@ class ArticleRunService:
             )
             for event in result.scalars()
         ]
+
+    async def list_events_after(self, run_id: str, sequence: int) -> list[RunEventRead]:
+        await self._get_owned_run(run_id)
+        result = await self.session.execute(
+            select(RunEvent)
+            .where(RunEvent.run_id == run_id, RunEvent.sequence > sequence)
+            .order_by(RunEvent.sequence.asc(), RunEvent.created_at.asc())
+        )
+        return [
+            RunEventRead(
+                id=event.id,
+                run_id=event.run_id,
+                event=event.event,
+                sequence=event.sequence,
+                created_at=event.created_at,
+                data=event.data_json,
+            )
+            for event in result.scalars()
+        ]
+
+    async def get_status(self, run_id: str) -> RunStatus:
+        result = await self.session.execute(
+            select(ArticleRun.status).where(
+                ArticleRun.id == run_id,
+                ArticleRun.user_id == self.current_user.id,
+            )
+        )
+        status_value = result.scalar_one_or_none()
+        if status_value is None:
+            raise AppError(
+                status_code=404,
+                code="run_not_found",
+                detail="创作任务不存在或无权访问。",
+            )
+        return RunStatus(status_value)
 
     async def _get_owned_run(self, run_id: str) -> ArticleRun:
         result = await self.session.execute(
@@ -218,6 +296,43 @@ class ArticleRunService:
         self.session.add(run_event)
         await self.session.flush()
         return run_event
+
+    async def _dispatch_generation(
+        self,
+        run: ArticleRun,
+        *,
+        background_tasks: BackgroundTasks | None = None,
+    ) -> None:
+        settings = get_settings()
+        if settings.article_generation_dispatch_mode != "arq":
+            if settings.article_generation_dispatch_mode == "local":
+                job_id = f"local-article-run:{run.id}:{run.status}:{uuid4().hex[:12]}"
+                await self._append_event(
+                    run_id=run.id,
+                    event="run.queued",
+                    data={"run_id": run.id, "job_id": job_id},
+                )
+                await self.session.commit()
+                if background_tasks is None:
+                    await generate_article_run({"settings": settings}, run.id)
+                else:
+                    background_tasks.add_task(generate_article_run, {"settings": settings}, run.id)
+                return
+            await self.session.commit()
+            return
+        await self.session.commit()
+        redis = await create_pool(RedisSettings.from_dsn(settings.redis_url))
+        job_id = f"article-run:{run.id}:{run.status}:{uuid4().hex[:12]}"
+        try:
+            await redis.enqueue_job("generate_article_run", run.id, _job_id=job_id)
+        finally:
+            await redis.aclose()
+        await self._append_event(
+            run_id=run.id,
+            event="run.queued",
+            data={"run_id": run.id, "job_id": job_id},
+        )
+        await self.session.commit()
 
     def _status_response(self, run: ArticleRun) -> ArticleRunStatusResponse:
         return ArticleRunStatusResponse(

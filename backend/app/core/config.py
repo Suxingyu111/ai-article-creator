@@ -18,6 +18,39 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("REDIS_URL", "ARTICLE_CREATOR_REDIS_URL"),
     )
     openai_api_key: str | None = Field(default=None, validation_alias="OPENAI_API_KEY")
+    deepseek_api_key: str | None = Field(default=None, validation_alias="DEEPSEEK_API_KEY")
+    deepseek_base_url: str = Field(
+        default="https://api.deepseek.com",
+        validation_alias="DEEPSEEK_BASE_URL",
+    )
+    deepseek_model_fast: str = Field(
+        default="deepseek-v4-flash",
+        validation_alias="DEEPSEEK_MODEL_FAST",
+    )
+    deepseek_model_pro: str = Field(
+        default="deepseek-v4-pro",
+        validation_alias="DEEPSEEK_MODEL_PRO",
+    )
+    ai_request_timeout_seconds: int = Field(
+        default=120,
+        validation_alias="AI_REQUEST_TIMEOUT_SECONDS",
+    )
+    ai_stream_read_timeout_seconds: int = Field(
+        default=300,
+        validation_alias="AI_STREAM_READ_TIMEOUT_SECONDS",
+    )
+    ai_transport_max_retries: int = Field(
+        default=1,
+        validation_alias="AI_TRANSPORT_MAX_RETRIES",
+    )
+    ai_semantic_max_retries: int = Field(
+        default=2,
+        validation_alias="AI_SEMANTIC_MAX_RETRIES",
+    )
+    article_generation_dispatch_mode: Literal["disabled", "arq", "local"] = Field(
+        default="disabled",
+        validation_alias="ARTICLE_GENERATION_DISPATCH_MODE",
+    )
     gemini_api_key: str | None = Field(default=None, validation_alias="GEMINI_API_KEY")
     pexels_api_key: str | None = Field(default=None, validation_alias="PEXELS_API_KEY")
     giphy_api_key: str | None = Field(default=None, validation_alias="GIPHY_API_KEY")

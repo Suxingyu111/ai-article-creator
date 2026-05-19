@@ -3,7 +3,14 @@ import Image from '@tiptap/extension-image'
 import Placeholder from '@tiptap/extension-placeholder'
 import StarterKit from '@tiptap/starter-kit'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
+import { computed } from 'vue'
 import { onBeforeUnmount } from 'vue'
+
+const props = defineProps<{
+  markdown?: string | null
+}>()
+
+const markdownContent = computed(() => props.markdown?.trim() ?? '')
 
 const editor = useEditor({
   extensions: [
@@ -44,6 +51,7 @@ onBeforeUnmount(() => {
       <el-button size="small" type="primary" plain>局部重写</el-button>
     </div>
 
-    <EditorContent :editor="editor" />
+    <pre v-if="markdownContent" class="markdown-preview">{{ markdownContent }}</pre>
+    <EditorContent v-else :editor="editor" />
   </section>
 </template>

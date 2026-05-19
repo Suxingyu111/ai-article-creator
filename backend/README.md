@@ -26,6 +26,11 @@ python3 -m venv .venv
 ```
 
 默认数据库连接来自 `DATABASE_URL`，生产和联调环境建议使用 MySQL 8。测试环境通过依赖覆盖使用 SQLite 内存库。
+
+MySQL 8 默认认证插件通常为 `caching_sha2_password`，`asyncmy` 在该认证分支需要
+`cryptography` 才能完成密码加密；该依赖已纳入后端运行依赖。拉取新代码后请重新执行
+`.venv/bin/python -m pip install -e ".[dev]"`。
+
 ## 数据库迁移
 
 ```bash

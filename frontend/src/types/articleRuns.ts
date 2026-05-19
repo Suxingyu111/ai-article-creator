@@ -53,6 +53,15 @@ export interface ArticleRunEvent {
   data: Record<string, unknown>
 }
 
+export interface TitleCandidate {
+  id: string
+  title: string
+  style: string
+  reason: string
+  attraction_score: number
+  relevance_score: number
+}
+
 export interface ResumeTitleRequest {
   selected_title: string
   source_candidate_id?: string | null
@@ -61,9 +70,12 @@ export interface ResumeTitleRequest {
 }
 
 export interface OutlineItem {
+  id?: string
   title: string
   goal?: string | null
+  key_points?: string[]
   expected_words?: number | null
+  visual_hint?: string | null
 }
 
 export interface ResumeOutlineRequest {

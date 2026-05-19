@@ -83,7 +83,7 @@ class QuotaTransaction(Base):
     id: Mapped[str] = mapped_column(
         String(40),
         primary_key=True,
-        default=lambda: new_prefixed_id("quota_txn"),
+        default=lambda: new_prefixed_id("qtxn"),
     )
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
     quota_type: Mapped[str] = mapped_column(String(80), index=True, nullable=False)

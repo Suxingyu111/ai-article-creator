@@ -1,4 +1,20 @@
 import pytest
+from fastapi import BackgroundTasks
+from fastapi.routing import APIRoute
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.pool import StaticPool
+
+from app.api.deps import CurrentUser
+from app.core.config import get_settings
+from app.core.identifiers import new_prefixed_id
+from app.main import create_app
+from app.models import Base
+from app.models.articles import Article, ArticleRun
+from app.models.enums import ArticleStatus, RunStatus, UserRole, UserStatus
+from app.models.events import RunEvent
+from app.models.users import User
+from app.services.article_runs import ArticleRunService
 
 
 async def register_and_get_csrf(client) -> str:
@@ -23,6 +39,30 @@ def create_run_payload() -> dict:
         "expected_length": 3000,
         "visual_preference": ["pexels", "mermaid", "iconify"],
     }
+
+
+def _collect_dependency_names(dependant) -> set[str]:
+    names = set()
+    for dependency in dependant.dependencies:
+        if dependency.call is not None:
+            names.add(dependency.call.__name__)
+        names.update(_collect_dependency_names(dependency))
+    return names
+
+
+def test_events_stream_does_not_hold_request_scoped_db_session() -> None:
+    app = create_app()
+    route = next(
+        route
+        for route in app.routes
+        if isinstance(route, APIRoute) and route.path == "/api/articles/runs/{run_id}/events"
+    )
+
+    dependency_names = _collect_dependency_names(route.dependant)
+
+    assert "get_db_session" not in dependency_names
+    assert "get_session" not in dependency_names
+    assert "get_article_run_service" not in dependency_names
 
 
 @pytest.mark.asyncio
@@ -107,3 +147,90 @@ async def test_resume_title_rejects_runs_that_are_not_waiting_for_title(client):
 
     assert response.status_code == 409
     assert response.json()["code"] == "invalid_run_state"
+
+
+@pytest.mark.asyncio
+async def test_local_dispatch_schedules_generation_as_background_task(monkeypatch):
+    monkeypatch.setenv("ARTICLE_GENERATION_DISPATCH_MODE", "local")
+    get_settings.cache_clear()
+    dispatched_runs: list[tuple[str, str]] = []
+
+    async def fake_generate_article_run(ctx: dict, run_id: str) -> None:
+        dispatched_runs.append((ctx["settings"].article_generation_dispatch_mode, run_id))
+
+    monkeypatch.setattr(
+        "app.services.article_runs.generate_article_run",
+        fake_generate_article_run,
+    )
+    engine = create_async_engine(
+        "sqlite+aiosqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+
+    testing_session = async_sessionmaker(engine, expire_on_commit=False)
+    user_id = new_prefixed_id("user")
+    article_id = new_prefixed_id("article")
+    run_id = new_prefixed_id("run")
+
+    async with testing_session() as session:
+        user = User(
+            id=user_id,
+            email="local-dispatch@example.com",
+            password_hash="test",
+            display_name="创作者",
+            role=UserRole.user.value,
+            status=UserStatus.active.value,
+        )
+        article = Article(
+            id=article_id,
+            user_id=user_id,
+            topic="AI 如何改变个人知识管理",
+            status=ArticleStatus.generating.value,
+        )
+        run = ArticleRun(
+            id=run_id,
+            article_id=article_id,
+            user_id=user_id,
+            status=RunStatus.running.value,
+            input_json=create_run_payload(),
+            state_json={},
+        )
+        session.add_all([user, article, run])
+        await session.flush()
+
+        service = ArticleRunService(
+            session=session,
+            current_user=CurrentUser(
+                id=user_id,
+                email=user.email,
+                role=UserRole.user.value,
+                status=UserStatus.active.value,
+                display_name=user.display_name,
+                session_id="session_test",
+                csrf_token_hash="csrf_test",
+            ),
+        )
+        background_tasks = BackgroundTasks()
+
+        await service._dispatch_generation(run, background_tasks=background_tasks)
+
+        queued_event = (
+            await session.execute(
+                select(RunEvent).where(
+                    RunEvent.run_id == run_id,
+                    RunEvent.event == "run.queued",
+                )
+            )
+        ).scalar_one()
+
+    assert queued_event.data_json["job_id"].startswith(f"local-article-run:{run_id}:running:")
+    assert dispatched_runs == []
+
+    await background_tasks()
+
+    assert dispatched_runs == [("local", run_id)]
+    await engine.dispose()
+    get_settings.cache_clear()

@@ -13,7 +13,7 @@ class AgentExecutionLog(TimestampMixin, Base):
     id: Mapped[str] = mapped_column(
         String(40),
         primary_key=True,
-        default=lambda: new_prefixed_id("agent_log"),
+        default=lambda: new_prefixed_id("aglog"),
     )
     run_id: Mapped[str] = mapped_column(ForeignKey("article_runs.id"), index=True, nullable=False)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)

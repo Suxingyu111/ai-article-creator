@@ -42,5 +42,5 @@ export function resumeArticleOutline(runId: string, payload: ResumeOutlineReques
 }
 
 export function articleRunEventsUrl(runId: string) {
-  return apiUrl(`/api/articles/runs/${runId}/events`)
+  return apiUrl(`/api/articles/runs/${runId}/events?follow=true`)
 }

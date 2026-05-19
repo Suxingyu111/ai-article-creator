@@ -1,0 +1,308 @@
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.pool import StaticPool
+
+from app.core.config import Settings
+from app.core.identifiers import new_prefixed_id
+from app.models import Base
+from app.models.articles import Article, ArticleRun, ArticleVersion
+from app.models.assets import Asset
+from app.models.enums import (
+    ArticleStatus,
+    ArticleVersionStatus,
+    PlanCode,
+    RunStatus,
+    UserRole,
+    UserStatus,
+)
+from app.models.events import RunEvent
+from app.models.users import User
+from app.services.auth import AuthService
+from app.workflows.article_creation.runner import ArticleCreationRunner
+
+
+class _RepairableStructuredAI:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def complete_json(self, **_: object) -> dict[str, object]:
+        self.calls += 1
+        if self.calls == 1:
+            return {"title": "AI 写作正在改变内容生产"}
+        return {
+            "brief": {
+                "topic": "AI 写作",
+                "audience": "中文自媒体读者",
+                "angle": "从工具使用到创作流程升级",
+                "tone": "专业但易懂",
+            },
+            "candidates": [
+                {
+                    "id": "title_1",
+                    "title": "AI 写作正在改变内容生产",
+                    "style": "观点型",
+                    "reason": "直接呈现变化趋势，适合长文展开。",
+                    "attraction_score": 88,
+                    "relevance_score": 92,
+                }
+            ],
+            "recommended_candidate_id": "title_1",
+        }
+
+
+@pytest.mark.asyncio
+async def test_article_creation_runner_pauses_for_title_and_outline_confirmation() -> None:
+    engine = create_async_engine(
+        "sqlite+aiosqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+
+    testing_session = async_sessionmaker(engine, expire_on_commit=False)
+    user_id = new_prefixed_id("user")
+    article_id = new_prefixed_id("article")
+    run_id = new_prefixed_id("run")
+
+    async with testing_session() as session:
+        user = User(
+            id=user_id,
+            email="workflow@example.com",
+            password_hash="test",
+            display_name="创作者",
+            role=UserRole.user.value,
+            status=UserStatus.active.value,
+        )
+        article = Article(
+            id=article_id,
+            user_id=user_id,
+            topic="AI 如何改变个人知识管理",
+            status=ArticleStatus.generating.value,
+        )
+        run = ArticleRun(
+            id=run_id,
+            article_id=article_id,
+            user_id=user_id,
+            status=RunStatus.created.value,
+            input_json={
+                "topic": article.topic,
+                "audience": "中文自媒体读者",
+                "tone": "专业但易懂",
+                "target_platform": "wechat_longform",
+                "expected_length": 3000,
+                "visual_preference": ["pexels", "mermaid", "iconify"],
+            },
+            state_json={},
+        )
+        session.add_all([user, article, run])
+        await session.flush()
+        await AuthService(session=session, settings=Settings()).initialize_plan(
+            user_id=user_id,
+            plan=PlanCode.free.value,
+        )
+        await session.commit()
+
+    async with testing_session() as session:
+        runner = ArticleCreationRunner(
+            session=session,
+            settings=Settings(environment="test", deepseek_api_key=None),
+        )
+        await runner.run(run_id)
+
+    async with testing_session() as session:
+        run = await session.get(ArticleRun, run_id)
+        article = await session.get(Article, article_id)
+        versions = (
+            await session.execute(
+                select(ArticleVersion).where(ArticleVersion.article_id == article_id)
+            )
+        ).scalars().all()
+        assets = (
+            await session.execute(select(Asset).where(Asset.run_id == run_id))
+        ).scalars().all()
+        event_names = list(
+            (
+                await session.execute(
+                    select(RunEvent.event)
+                    .where(RunEvent.run_id == run_id)
+                    .order_by(RunEvent.sequence.asc())
+                )
+            ).scalars()
+        )
+
+    assert run is not None
+    assert article is not None
+    assert run.status == RunStatus.waiting_title.value
+    assert article.status == ArticleStatus.generating.value
+    assert article.current_version_id is None
+    assert run.selected_title is None
+    assert run.approved_outline_json is None
+    assert versions == []
+    assert assets == []
+    assert "title_result" in run.state_json
+    assert "title.candidates.created" in event_names
+    assert "outline.created" not in event_names
+    assert "body.delta" not in event_names
+
+    title_result = run.state_json["title_result"]
+    selected_title = title_result["candidates"][0]["title"]
+
+    async with testing_session() as session:
+        run = await session.get(ArticleRun, run_id)
+        article = await session.get(Article, article_id)
+        assert run is not None
+        assert article is not None
+        run.selected_title = selected_title
+        article.title = selected_title
+        run.status = RunStatus.running.value
+        await session.commit()
+
+    async with testing_session() as session:
+        runner = ArticleCreationRunner(
+            session=session,
+            settings=Settings(environment="test", deepseek_api_key=None),
+        )
+        await runner.run(run_id)
+
+    async with testing_session() as session:
+        run = await session.get(ArticleRun, run_id)
+        assert run is not None
+        event_names = list(
+            (
+                await session.execute(
+                    select(RunEvent.event)
+                    .where(RunEvent.run_id == run_id)
+                    .order_by(RunEvent.sequence.asc())
+                )
+            ).scalars()
+        )
+
+    assert run.status == RunStatus.waiting_outline.value
+    assert "outline_result" in run.state_json
+    assert run.approved_outline_json is None
+    assert "outline.created" in event_names
+    assert "body.delta" not in event_names
+
+    outline = run.state_json["outline_result"]["outline"]
+
+    async with testing_session() as session:
+        run = await session.get(ArticleRun, run_id)
+        assert run is not None
+        run.approved_outline_json = outline
+        run.status = RunStatus.generating_body.value
+        await session.commit()
+
+    async with testing_session() as session:
+        runner = ArticleCreationRunner(
+            session=session,
+            settings=Settings(environment="test", deepseek_api_key=None),
+        )
+        await runner.run(run_id)
+
+    async with testing_session() as session:
+        run = await session.get(ArticleRun, run_id)
+        article = await session.get(Article, article_id)
+        versions = (
+            await session.execute(
+                select(ArticleVersion).where(ArticleVersion.article_id == article_id)
+            )
+        ).scalars().all()
+        assets = (
+            await session.execute(select(Asset).where(Asset.run_id == run_id))
+        ).scalars().all()
+        event_names = list(
+            (
+                await session.execute(
+                    select(RunEvent.event)
+                    .where(RunEvent.run_id == run_id)
+                    .order_by(RunEvent.sequence.asc())
+                )
+            ).scalars()
+        )
+
+    assert run is not None
+    assert article is not None
+    assert run.status == RunStatus.completed.value
+    assert article.status == ArticleStatus.completed.value
+    assert article.current_version_id == versions[0].id
+    assert versions[0].status == ArticleVersionStatus.completed.value
+    assert versions[0].title
+    assert "AI 如何改变个人知识管理" in versions[0].content_markdown
+    assert assets
+    assert "run.started" in event_names
+    assert "title.candidates.created" in event_names
+    assert "outline.created" in event_names
+    assert "body.delta" in event_names
+    assert "asset.completed" in event_names
+    assert event_names[-1] == "run.completed"
+
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_title_agent_retries_when_model_json_does_not_match_schema() -> None:
+    engine = create_async_engine(
+        "sqlite+aiosqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+
+    testing_session = async_sessionmaker(engine, expire_on_commit=False)
+    user_id = new_prefixed_id("user")
+    article_id = new_prefixed_id("article")
+    run_id = new_prefixed_id("run")
+
+    async with testing_session() as session:
+        user = User(
+            id=user_id,
+            email="schema-retry@example.com",
+            password_hash="test",
+            display_name="创作者",
+            role=UserRole.user.value,
+            status=UserStatus.active.value,
+        )
+        article = Article(
+            id=article_id,
+            user_id=user_id,
+            topic="AI 写作",
+            status=ArticleStatus.generating.value,
+        )
+        run = ArticleRun(
+            id=run_id,
+            article_id=article_id,
+            user_id=user_id,
+            status=RunStatus.created.value,
+            input_json={
+                "topic": article.topic,
+                "audience": "中文自媒体读者",
+                "tone": "专业但易懂",
+            },
+            state_json={},
+        )
+        session.add_all([user, article, run])
+        await session.commit()
+
+    async with testing_session() as session:
+        run = await session.get(ArticleRun, run_id)
+        assert run is not None
+        runner = ArticleCreationRunner(
+            session=session,
+            settings=Settings(
+                environment="test",
+                deepseek_api_key=None,
+                ai_semantic_max_retries=1,
+            ),
+        )
+        fake_ai = _RepairableStructuredAI()
+        runner.ai = fake_ai  # type: ignore[assignment]
+
+        result = await runner._generate_title(run)
+
+    assert fake_ai.calls == 2
+    assert result.candidates[0].title == "AI 写作正在改变内容生产"
+
+    await engine.dispose()

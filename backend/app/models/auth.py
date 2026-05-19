@@ -44,7 +44,7 @@ class EmailVerificationToken(Base):
     id: Mapped[str] = mapped_column(
         String(40),
         primary_key=True,
-        default=lambda: new_prefixed_id("email_token"),
+        default=lambda: new_prefixed_id("etok"),
     )
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
     token_hash: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
@@ -63,7 +63,7 @@ class PasswordResetToken(Base):
     id: Mapped[str] = mapped_column(
         String(40),
         primary_key=True,
-        default=lambda: new_prefixed_id("reset_token"),
+        default=lambda: new_prefixed_id("rtok"),
     )
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
     token_hash: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)

@@ -1,18 +1,35 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { CircleCheck, Loading, MoreFilled } from '@element-plus/icons-vue'
 import type { ArticleRunEvent } from '../types/articleRuns'
 
-defineProps<{
+const props = defineProps<{
   events: ArticleRunEvent[]
 }>()
 
-const fallbackSteps = [
-  { name: '选题理解 Agent', state: 'done', detail: 'Brief 已生成' },
-  { name: '标题 Agent', state: 'active', detail: '等待标题确认' },
-  { name: '大纲 Agent', state: 'idle', detail: '等待恢复' },
-  { name: '正文 Agent', state: 'idle', detail: '未开始' },
-  { name: '配图规划 Agent', state: 'idle', detail: '未开始' },
-]
+const agentLabels: Record<string, string> = {
+  title_agent: '标题生成 Agent',
+  outline_agent: '大纲生成 Agent',
+  body_agent: '正文创作 Agent',
+  asset_analysis_agent: '配图分析 Agent',
+  asset_generation_agent: '配图生成 Agent',
+}
+
+const steps = computed(() =>
+  Object.entries(agentLabels).map(([agentName, label]) => {
+    const started = props.events.some(
+      (event) => event.event === 'agent.started' && event.data.agent_name === agentName,
+    )
+    const completed = props.events.some(
+      (event) => event.event === 'agent.completed' && event.data.agent_name === agentName,
+    )
+    return {
+      name: label,
+      state: completed ? 'done' : started ? 'active' : 'idle',
+      detail: completed ? '已完成' : started ? '执行中' : '等待执行',
+    }
+  }),
+)
 </script>
 
 <template>
@@ -23,7 +40,7 @@ const fallbackSteps = [
     </div>
 
     <ol class="agent-list">
-      <li v-for="step in fallbackSteps" :key="step.name" :class="`agent-${step.state}`">
+      <li v-for="step in steps" :key="step.name" :class="`agent-${step.state}`">
         <span class="agent-icon">
           <el-icon v-if="step.state === 'done'"><CircleCheck /></el-icon>
           <el-icon v-else-if="step.state === 'active'" class="is-spinning"><Loading /></el-icon>

@@ -443,7 +443,7 @@ class QuotaService:
         balance.remaining_value -= amount
         self.session.add(
             QuotaTransaction(
-                id=new_prefixed_id("quota_txn"),
+                id=new_prefixed_id("qtxn"),
                 user_id=user_id,
                 quota_type=quota_type,
                 amount=-amount,
@@ -473,7 +473,7 @@ class QuotaService:
         balance.remaining_value = max(0, balance.remaining_value + amount)
         self.session.add(
             QuotaTransaction(
-                id=new_prefixed_id("quota_txn"),
+                id=new_prefixed_id("qtxn"),
                 user_id=user_id,
                 quota_type=quota_type,
                 amount=amount,

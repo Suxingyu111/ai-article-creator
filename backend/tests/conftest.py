@@ -5,9 +5,19 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
+from app.api.routes.article_runs import get_event_stream_sessionmaker
+from app.core.config import get_settings
 from app.core.db import get_session
 from app.main import create_app
 from app.models import Base
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def isolate_runtime_settings(monkeypatch):
+    monkeypatch.setenv("ARTICLE_GENERATION_DISPATCH_MODE", "disabled")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
 
 
 @pytest_asyncio.fixture()
@@ -28,6 +38,7 @@ async def client() -> AsyncIterator[AsyncClient]:
             yield session
 
     app.dependency_overrides[get_session] = override_get_session
+    app.dependency_overrides[get_event_stream_sessionmaker] = lambda: testing_session
     async with AsyncClient(
         transport=ASGITransport(app=app),
         base_url="http://testserver",

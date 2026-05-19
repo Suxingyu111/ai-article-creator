@@ -4,11 +4,13 @@ import {
   ElButtonGroup,
   ElCheckboxButton,
   ElCheckboxGroup,
+  ElEmpty,
   ElForm,
   ElFormItem,
   ElIcon,
   ElInput,
   ElInputNumber,
+  ElLoading,
   ElOption,
   ElProgress,
   ElRadio,
@@ -33,6 +35,7 @@ const elementComponents = [
   ElButtonGroup,
   ElCheckboxButton,
   ElCheckboxGroup,
+  ElEmpty,
   ElForm,
   ElFormItem,
   ElIcon,
@@ -56,5 +59,6 @@ for (const component of elementComponents) {
 
 app.use(pinia)
 app.use(router)
+app.use(ElLoading)
 
 app.mount('#app')

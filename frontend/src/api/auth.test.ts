@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { login, register } from './auth'
-import { requestJson, setCsrfToken } from './http'
+import { normalizeApiBaseUrl, requestJson, setCsrfToken } from './http'
 
 describe('auth API client', () => {
   afterEach(() => {
@@ -39,7 +39,7 @@ describe('auth API client', () => {
     })
 
     expect(fetchMock).toHaveBeenCalledWith(
-      '/api/auth/register',
+      expect.stringContaining('/api/auth/register'),
       expect.objectContaining({
         method: 'POST',
         credentials: 'include',
@@ -70,12 +70,26 @@ describe('auth API client', () => {
     await requestJson('/api/example', { method: 'POST', body: JSON.stringify({ ok: true }) })
 
     expect(fetch).toHaveBeenLastCalledWith(
-      '/api/example',
+      expect.stringContaining('/api/example'),
       expect.objectContaining({
         headers: expect.any(Headers),
       }),
     )
     const headers = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls[1][1].headers as Headers
     expect(headers.get('X-CSRF-Token')).toBe('csrf_abc')
+  })
+
+  it('normalizes loopback API host to the page host for cookie-based sessions', () => {
+    expect(normalizeApiBaseUrl('http://127.0.0.1:8001', 'localhost', true)).toBe('')
+    expect(normalizeApiBaseUrl('http://localhost:8001', '127.0.0.1', true)).toBe('')
+    expect(normalizeApiBaseUrl('http://127.0.0.1:8001', 'localhost')).toBe(
+      'http://localhost:8001',
+    )
+    expect(normalizeApiBaseUrl('http://localhost:8001', '127.0.0.1')).toBe(
+      'http://127.0.0.1:8001',
+    )
+    expect(normalizeApiBaseUrl('https://api.example.com', 'localhost')).toBe(
+      'https://api.example.com',
+    )
   })
 })

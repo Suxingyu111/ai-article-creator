@@ -272,12 +272,12 @@ interface ArticleRunCreatedResponse {
 
 响应类型：`text/event-stream`
 
-当前初始化阶段先回放数据库中的历史事件并关闭连接。后续接入 Redis Stream 后，需要支持实时阻塞订阅、`Last-Event-ID` 回放和任务完成后自动关闭。
+默认行为仍支持回放数据库中的历史事件并关闭连接。AI 核心创作流程批次已新增 `follow=true` 实时订阅模式和 `Last-Event-ID` 续传语义，详见 `docs/api/ai-core-creation-api.md`。
 
 事件帧示例：
 
 ```text
-id: evt_123
+id: 1
 event: run.created
 data: {"id":"evt_123","run_id":"run_123","event":"run.created","sequence":1,"created_at":"2026-05-18T22:00:00Z","data":{"run_id":"run_123","article_id":"article_123","status":"created"}}
 ```
