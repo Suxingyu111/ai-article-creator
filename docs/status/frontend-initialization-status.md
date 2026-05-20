@@ -1,6 +1,6 @@
 # 前端项目初始化状态
 
-更新时间：2026-05-20
+更新时间：2026-05-21
 
 ## 已完成范围
 
@@ -35,7 +35,7 @@
   - `StatusPill`
 - Vite 开发服务器默认监听 `5173`，并将 `/api` 和 `/generated-assets` 代理到 `http://127.0.0.1:8000`。
 - 增加 `frontend/.env.example`，支持通过 `VITE_API_BASE_URL` 指定后端 API 地址。
-- 编辑器页面会按最终 Markdown 的正文顺序内联渲染 `/generated-assets` 图片，不再把图片集中放到正文顶部；素材策略面板会展示已落库素材缩略图、所属章节段落、匹配分和选择理由。
+- 编辑器页面会按最终 Markdown 的正文顺序内联渲染 `/generated-assets` 和 `https://` 图片，不再把图片集中放到正文顶部；素材策略面板会展示已落库素材缩略图、中文 provider、素材类型、来源/授权、fallback 链、所属章节段落、匹配分和选择理由。
 
 ## 当前业务约束
 
@@ -83,6 +83,17 @@
   - 覆盖：真实登录用户创建“老虎和狮子谁更强”文章，编辑器正文按段落内联渲染 3 张 Pexels JPG，素材策略面板显示 `pexels / 已落库`、段落位置和匹配分。
   - 浏览器验证使用隔离 SQLite 后端、真实 `PEXELS_API_KEY`、`ARTICLE_GENERATION_DISPATCH_MODE=local`，任务 `run_efa434853f6e43ee8966787232675ea7` 生成 3 个 `pexels` 图片素材，`svg` 数量为 0，浏览器 console error 为 0。
   - 截图：`output/browser-qa/pexels-real-image-fix-v2/editor-real-animal-1.png`、`output/browser-qa/pexels-real-image-fix-v2/editor-real-animal-2.png`、`output/browser-qa/pexels-real-image-fix-v2/editor-real-animal-3.png`。
+- 2026-05-21 多来源配图前端适配：
+  - 创建页 `visual_preference` 选项新增 Nano Banana 生图、表情包搜索和 SVG 概念图，旧 `GIPHY` 文案调整为“表情包搜索”。
+  - `VisualStrategy` 类型新增 `bing_meme` 并保留 `giphy` 兼容旧值。
+  - 素材策略面板从 5 类展示升级为 6 类展示，支持 Pexels、Nano Banana、Mermaid、Iconify、表情包搜索和 SVG 概念图。
+  - 工作台 SSE 监听新增 `asset.strategy.decided`、`asset.provider.started`、`asset.provider.failed`、`asset.provider.fallback`、`asset.candidates.scored`、`asset.storage.started`、`asset.storage.completed`、`asset.placement.completed` 等多来源配图事件。
+  - 素材缩略图和编辑器正文图片预览现在允许展示任意 `https://` storage URL，以兼容腾讯云 COS / CDN。
+  - 素材策略面板已适配后端分层 `metadata`，优先读取 `slot`、`strategy`、`candidate`、`provider`、`storage` 信息，展示“Mermaid 图表 / 流程图 / local”“来源：系统生成”“降级链：mermaid → svg”等可读证据。
+  - 新增前端单元测试覆盖多来源素材的 provider 类型、来源、fallback 链和选择理由展示。
+  - 浏览器验证使用隔离 SQLite 后端、`ARTICLE_GENERATION_DISPATCH_MODE=local`、`ASSET_PROVIDER_MOCK_MODE=true`、`MAX_ASSET_SLOTS_PER_ARTICLE=6`：真实登录 premium 验收账号创建“AI Agent 工作流、知识库检索与内容创作自动化实践”文章，工作台生成 Pexels、Nano Banana、Mermaid、Iconify、表情包搜索、SVG 六类素材，并全部显示 `已落库`、章节段落和匹配分。
+  - 编辑器验证显示 6 张图片按 Markdown 真实位置插入正文段落之后；数据库复核 `markdown_image_count=6`，`providers=[bing_meme, iconify, mermaid, nano_banana, pexels, svg]`。
+  - 截图：`output/playwright/multi-source-images/01-new-run-six-providers.png`、`output/playwright/multi-source-images/02-workspace-six-assets.png`、`output/playwright/multi-source-images/03-editor-inline-images.png`。
 - 浏览器路由验收
   - 结果：通过。
   - 覆盖：真实浏览器打开登录页、普通用户登录/注册、创建文章创作任务、工作台读取真实 run、SSE 显示 `run.created`、账户资料保存、管理员注册、管理员后台用户列表、禁用普通用户、配额补偿、控制台 error 检查。

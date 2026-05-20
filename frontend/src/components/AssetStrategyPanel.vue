@@ -8,13 +8,31 @@ const props = defineProps<{
 
 const strategies = [
   { name: 'Pexels', icon: 'lucide:image', state: '候选 12' },
+  { name: 'Nano Banana', icon: 'lucide:sparkles', state: '生图' },
   { name: 'Mermaid', icon: 'lucide:git-branch', state: '流程图 2' },
   { name: 'Iconify', icon: 'lucide:shapes', state: '图标 8' },
+  { name: '表情包搜索', icon: 'lucide:smile-plus', state: '安全搜索' },
   { name: 'SVG 概念图', icon: 'lucide:panel-top', state: '模板 3' },
-  { name: 'Nano Banana', icon: 'lucide:sparkles', state: 'Pro' },
 ]
 
 const assetItems = computed(() => (props.assets ?? []) as Array<Record<string, unknown>>)
+
+const providerLabels: Record<string, string> = {
+  pexels: 'Pexels 图库',
+  nano_banana: 'Nano Banana 生图',
+  mermaid: 'Mermaid 图表',
+  iconify: 'Iconify 图标',
+  bing_meme: '表情包搜索',
+  giphy: '表情包搜索',
+  svg: 'SVG 概念图',
+}
+
+const assetTypeLabels: Record<string, string> = {
+  image: '图片',
+  diagram: '流程图',
+  icon: '图标卡片',
+  svg: '概念图',
+}
 
 function assetLabel(asset: Record<string, unknown>) {
   if (typeof asset.caption === 'string') return asset.caption
@@ -24,9 +42,30 @@ function assetLabel(asset: Record<string, unknown>) {
 }
 
 function assetMeta(asset: Record<string, unknown>) {
-  const provider = typeof asset.provider === 'string' ? asset.provider : 'asset'
-  const status = typeof asset.storage_url === 'string' ? '已落库' : '已规划'
-  return `${provider} / ${status}`
+  const metadata = assetMetadata(asset)
+  const providerMeta = nestedRecord(metadata, 'provider')
+  const storageMeta = nestedRecord(metadata, 'storage')
+  const provider =
+    typeof asset.provider === 'string'
+      ? asset.provider
+      : typeof providerMeta.provider === 'string'
+        ? providerMeta.provider
+        : 'asset'
+  const assetType =
+    typeof asset.asset_type === 'string'
+      ? asset.asset_type
+      : typeof providerMeta.asset_type === 'string'
+        ? providerMeta.asset_type
+        : 'asset'
+  const storageBackend =
+    typeof asset.storage_backend === 'string'
+      ? asset.storage_backend
+      : typeof storageMeta.backend === 'string'
+        ? storageMeta.backend
+        : typeof asset.storage_url === 'string'
+          ? '已落库'
+          : '已规划'
+  return `${providerLabel(provider)} / ${assetTypeLabel(assetType)} / ${storageBackend}`
 }
 
 function assetMetadata(asset: Record<string, unknown>) {
@@ -35,15 +74,20 @@ function assetMetadata(asset: Record<string, unknown>) {
 
 function assetPlacement(asset: Record<string, unknown>) {
   const metadata = assetMetadata(asset)
+  const slot = nestedRecord(metadata, 'slot')
   const sectionId =
     typeof asset.section_id === 'string'
       ? asset.section_id
+      : typeof slot.section_id === 'string'
+        ? slot.section_id
       : typeof metadata.section_id === 'string'
         ? metadata.section_id
         : '未定位章节'
   const paragraphIndex =
     typeof asset.paragraph_index === 'number'
       ? asset.paragraph_index
+      : typeof slot.paragraph_index === 'number'
+        ? slot.paragraph_index
       : typeof metadata.paragraph_index === 'number'
         ? metadata.paragraph_index
         : null
@@ -52,9 +96,12 @@ function assetPlacement(asset: Record<string, unknown>) {
 
 function assetMatch(asset: Record<string, unknown>) {
   const metadata = assetMetadata(asset)
+  const candidate = nestedRecord(metadata, 'candidate')
   const score =
     typeof asset.match_score === 'number'
       ? asset.match_score
+      : typeof candidate.match_score === 'number'
+        ? candidate.match_score
       : typeof metadata.match_score === 'number'
         ? metadata.match_score
         : null
@@ -63,23 +110,69 @@ function assetMatch(asset: Record<string, unknown>) {
 
 function assetReason(asset: Record<string, unknown>) {
   const metadata = assetMetadata(asset)
+  const candidate = nestedRecord(metadata, 'candidate')
+  const strategy = nestedRecord(metadata, 'strategy')
   if (typeof asset.selected_reason === 'string') return asset.selected_reason
+  if (typeof candidate.selected_reason === 'string') return candidate.selected_reason
   if (typeof metadata.selected_reason === 'string') return metadata.selected_reason
+  if (typeof strategy.decision_reason === 'string') return strategy.decision_reason
   if (typeof metadata.paragraph_excerpt === 'string') return metadata.paragraph_excerpt
   if (typeof metadata.visual_intent === 'string') return metadata.visual_intent
   return ''
+}
+
+function assetSource(asset: Record<string, unknown>) {
+  const metadata = assetMetadata(asset)
+  const provider = nestedRecord(metadata, 'provider')
+  const sourceUrl =
+    typeof asset.source_url === 'string'
+      ? asset.source_url
+      : typeof provider.source_url === 'string'
+        ? provider.source_url
+        : null
+  if (sourceUrl) return `来源：${sourceHost(sourceUrl)}`
+  if (typeof provider.license_title === 'string') return `授权：${provider.license_title}`
+  return '来源：系统生成'
+}
+
+function assetFallback(asset: Record<string, unknown>) {
+  const strategy = nestedRecord(assetMetadata(asset), 'strategy')
+  const chain = strategy.fallback_chain
+  if (!Array.isArray(chain) || chain.length === 0) return ''
+  return `降级链：${chain.map((item) => String(item)).join(' → ')}`
 }
 
 function assetImageUrl(asset: Record<string, unknown>) {
   const storageUrl = asset.storage_url
   if (typeof storageUrl !== 'string') return null
   if (storageUrl.startsWith('/generated-assets/')) return storageUrl
-  if (storageUrl.startsWith('https://images.pexels.com/')) return storageUrl
+  if (storageUrl.startsWith('https://')) return storageUrl
   return null
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function nestedRecord(record: Record<string, unknown>, key: string) {
+  const value = record[key]
+  return isRecord(value) ? value : {}
+}
+
+function providerLabel(provider: string) {
+  return providerLabels[provider] ?? provider
+}
+
+function assetTypeLabel(assetType: string) {
+  return assetTypeLabels[assetType] ?? assetType
+}
+
+function sourceHost(value: string) {
+  try {
+    return new URL(value).hostname
+  } catch {
+    return value
+  }
 }
 </script>
 
@@ -87,7 +180,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   <section class="panel asset-panel">
     <div class="section-heading">
       <span>配图策略</span>
-      <el-tag effect="plain">5 类</el-tag>
+      <el-tag effect="plain">6 类</el-tag>
     </div>
 
     <div class="asset-grid">
@@ -111,6 +204,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
           <small>{{ assetMeta(asset) }}</small>
           <small class="asset-placement">{{ assetPlacement(asset) }}</small>
           <small class="asset-match">{{ assetMatch(asset) }}</small>
+          <small class="asset-source">{{ assetSource(asset) }}</small>
+          <small v-if="assetFallback(asset)" class="asset-fallback">{{ assetFallback(asset) }}</small>
           <p v-if="assetReason(asset)" class="asset-reason">{{ assetReason(asset) }}</p>
         </div>
       </div>

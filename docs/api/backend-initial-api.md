@@ -79,7 +79,7 @@ interface HealthResponse {
 | `tone` | string/null | 否 | `null` | 语气风格，最长 80。 |
 | `target_platform` | string | 否 | `wechat_longform` | 目标平台，最长 64。 |
 | `expected_length` | number | 否 | `3000` | 期望字数，范围 500 到 10000。 |
-| `visual_preference` | string[] | 否 | `[]` | 可选值：`pexels`、`mermaid`、`iconify`、`giphy`、`svg`、`nano_banana`。 |
+| `visual_preference` | string[] | 否 | `[]` | 可选值：`pexels`、`nano_banana`、`mermaid`、`iconify`、`bing_meme`、`giphy`、`svg`。`giphy` 为兼容旧值，后端会归一到表情包搜索能力。 |
 
 成功响应：`201 Created`
 
@@ -103,7 +103,14 @@ interface HealthResponse {
 TypeScript 类型建议：
 
 ```ts
-type VisualStrategy = "pexels" | "mermaid" | "iconify" | "giphy" | "svg" | "nano_banana";
+type VisualStrategy =
+  | "pexels"
+  | "nano_banana"
+  | "mermaid"
+  | "iconify"
+  | "bing_meme"
+  | "giphy"
+  | "svg";
 
 interface ArticleRunCreateRequest {
   topic: string;

@@ -96,6 +96,7 @@ class VisualSlotPlan(BaseModel):
         "icon",
         "chart",
         "concept_svg",
+        "humor_meme",
     ]
     placement_kind: Literal["hero", "inline", "section_end"]
     insertion_rule: Literal["after_paragraph", "after_heading", "after_list", "section_end"]
@@ -110,6 +111,10 @@ class VisualSlotPlan(BaseModel):
     must_avoid: list[str] = Field(default_factory=list)
     match_threshold: int = Field(default=75, ge=0, le=100)
     priority: int
+    intent_tags: list[str] = Field(default_factory=list)
+    risk_level: Literal["low", "medium", "high"] = "low"
+    style_preset: str | None = None
+    provider_constraints: dict = Field(default_factory=dict)
 
 
 class VisualAssetPlan(BaseModel):
@@ -130,6 +135,11 @@ class AssetCandidate(BaseModel):
     width: int | None = None
     height: int | None = None
     avg_color: str | None = None
+    content_type: str | None = None
+    license_title: str | None = None
+    license_url: str | None = None
+    provider_score: int | None = Field(default=None, ge=0, le=100)
+    risk_flags: list[str] = Field(default_factory=list)
     raw_metadata: dict = Field(default_factory=dict)
 
 

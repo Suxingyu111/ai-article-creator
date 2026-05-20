@@ -646,7 +646,9 @@ a {
 }
 
 .asset-placement,
-.asset-match {
+.asset-match,
+.asset-source,
+.asset-fallback {
   display: inline-block;
   margin-top: 4px;
   margin-right: 8px;
@@ -655,6 +657,11 @@ a {
 .asset-match {
   color: var(--color-teal) !important;
   font-weight: 700;
+}
+
+.asset-source,
+.asset-fallback {
+  color: #5c6670 !important;
 }
 
 .asset-reason {

@@ -33,18 +33,27 @@ MySQL 8 默认认证插件通常为 `caching_sha2_password`，`asyncmy` 在该�
 
 ## 配图生成配置
 
-当前配图最小真实闭环支持 Pexels 搜索下载和本地 SVG fallback：
+当前配图链路支持 Pexels、Nano Banana、Mermaid、Iconify、表情包搜索、SVG 概念图，以及本地或腾讯云 COS 统一存储：
 
 ```bash
 PEXELS_API_KEY=你的_Pexels_API_Key
+GEMINI_API_KEY=你的_Gemini_API_Key
+GEMINI_IMAGE_MODEL=gemini-2.5-flash-image
+BING_SEARCH_API_KEY=你的_Bing_Search_API_Key
+MERMAID_CLI_PATH=mmdc
+ICONIFY_API_BASE_URL=https://api.iconify.design
+ASSET_STORAGE_BACKEND=local
 GENERATED_ASSETS_DIR=generated-assets
 GENERATED_ASSETS_URL_PATH=/generated-assets
 ASSET_DOWNLOAD_TIMEOUT_SECONDS=30
 ```
 
-- 配置 `PEXELS_API_KEY` 后，`pexels` 配图槽会调用 Pexels Search API，下载首张候选图到 `GENERATED_ASSETS_DIR`，并写入 `Asset.storage_url`。
-- 不配置 `PEXELS_API_KEY`、Pexels 无结果或下载失败时，会生成安全 SVG 概念图文件，保证文章仍有可访问配图。
-- `GENERATED_ASSETS_DIR` 是 API 进程本地目录；生产环境如果有多实例部署，应继续接入 S3/COS 等对象存储，避免实例切换后素材丢失。
+- `ASSET_PROVIDER_MOCK_MODE=true` 时，六类 provider 会生成本地可验证 SVG，不调用外部 API，适合本地浏览器验收。
+- `ASSET_STORAGE_BACKEND=local` 时素材写入 `GENERATED_ASSETS_DIR` 并通过 `/generated-assets` 访问。
+- `ASSET_STORAGE_BACKEND=tencent_cos` 时需要配置 `COS_SECRET_ID`、`COS_SECRET_KEY`、`COS_REGION`、`COS_BUCKET` 和 `COS_PUBLIC_BASE_URL`，最终素材会统一上传腾讯云 COS。
+- 系统只上传最终选中的素材，不会把所有搜索候选都持久化。
+- 真实模式下 `nano_banana` 会检查 `ai_image_generation` 权益和剩余额度，`mermaid` 会检查 `MERMAID_CLI_PATH` 是否可执行，不满足时自动进入 fallback。
+- Pexels 和表情包下载会校验响应 MIME，避免把非图片内容写入素材；Iconify 会生成语义图标卡片，不直接把裸图标插入正文。
 
 ## 数据库迁移
 

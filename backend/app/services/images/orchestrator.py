@@ -1,0 +1,469 @@
+from __future__ import annotations
+
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.ai.schemas import AssetPlacementResult, VisualAssetPlan, VisualSlotPlan
+from app.core.config import Settings
+from app.core.identifiers import new_prefixed_id
+from app.models.articles import Article, ArticleRun
+from app.models.assets import Asset
+from app.models.billing import QuotaBalance, UserEntitlement
+from app.services.asset_selection import AssetSelector
+from app.services.images.base import GeneratedAssetPayload, ImageServiceContext, StoredAsset
+from app.services.images.registry import ImageServiceRegistry, build_default_image_service_registry
+from app.services.images.storage import build_asset_storage_service
+from app.services.images.strategy import ImageServiceStrategy
+from app.services.run_events import RunEventPublisher
+
+
+class VisualAssetOrchestrator:
+    def __init__(
+        self,
+        *,
+        session: AsyncSession,
+        settings: Settings,
+        events: RunEventPublisher,
+        registry: ImageServiceRegistry | None = None,
+    ) -> None:
+        self.session = session
+        self.settings = settings
+        self.events = events
+        self.registry = registry or build_default_image_service_registry(settings=settings)
+        self.strategy = ImageServiceStrategy(settings=settings, registry=self.registry)
+        self.selector = AssetSelector()
+        self.storage = build_asset_storage_service(settings)
+
+    async def generate_assets(
+        self,
+        *,
+        run: ArticleRun,
+        article: Article,
+        asset_plan: VisualAssetPlan,
+    ) -> tuple[list[dict[str, Any]], list[AssetPlacementResult]]:
+        context = await self._context_for_run(run=run, article=article)
+        results: list[dict[str, Any]] = []
+        placements: list[AssetPlacementResult] = []
+        used_source_urls: set[str] = set()
+
+        for slot in asset_plan.slots[: self.settings.max_asset_slots_per_article]:
+            generated = await self._generate_slot(
+                run=run,
+                article=article,
+                slot=slot,
+                context=context,
+                used_source_urls=used_source_urls,
+            )
+            if generated is None:
+                continue
+            result, placement, source_url = generated
+            if source_url:
+                used_source_urls.add(source_url)
+            results.append(result)
+            placements.append(placement)
+
+        await self.events.publish(
+            run_id=run.id,
+            event="asset.all_completed",
+            data={
+                "asset_count": len(results),
+                "skipped_count": min(
+                    len(asset_plan.slots),
+                    self.settings.max_asset_slots_per_article,
+                )
+                - len(results),
+            },
+        )
+        return results, placements
+
+    async def _generate_slot(
+        self,
+        *,
+        run: ArticleRun,
+        article: Article,
+        slot: VisualSlotPlan,
+        context: ImageServiceContext,
+        used_source_urls: set[str],
+    ) -> tuple[dict[str, Any], AssetPlacementResult, str | None] | None:
+        decision = self.strategy.decide(slot=slot, context=context)
+        await self.events.publish(
+            run_id=run.id,
+            event="asset.slot.started",
+            data={
+                "slot_id": slot.slot_id,
+                "section_id": slot.section_id,
+                "target_block_id": slot.target_block_id,
+                "provider": decision.selected_provider,
+            },
+        )
+        await self.events.publish(
+            run_id=run.id,
+            event="asset.strategy.decided",
+            data={
+                "slot_id": slot.slot_id,
+                "selected_provider": decision.selected_provider,
+                "fallback_chain": decision.fallback_chain,
+                "reason": decision.reason,
+                "skipped_providers": decision.skipped_providers,
+            },
+        )
+
+        failures: list[dict[str, Any]] = []
+        for attempt_index, provider in enumerate(decision.fallback_chain, start=1):
+            active_slot = slot.model_copy(update={"provider_preference": [provider]})
+            service = self.registry.get(provider)
+            await self.events.publish(
+                run_id=run.id,
+                event="asset.provider.started",
+                data={
+                    "slot_id": slot.slot_id,
+                    "provider": provider,
+                    "attempt_index": attempt_index,
+                },
+            )
+            try:
+                candidates = await service.collect_candidates(slot=active_slot, context=context)
+                await self.events.publish(
+                    run_id=run.id,
+                    event="asset.candidates.created",
+                    data={
+                        "slot_id": slot.slot_id,
+                        "provider": provider,
+                        "requested_provider": provider,
+                        "count": len(candidates),
+                    },
+                )
+                ranked = self.selector.rank_candidates(
+                    slot=active_slot,
+                    candidates=candidates,
+                    used_source_urls=used_source_urls,
+                )
+                selected = ranked[0]
+                await self.events.publish(
+                    run_id=run.id,
+                    event="asset.candidates.scored",
+                    data={
+                        "slot_id": slot.slot_id,
+                        "provider": provider,
+                        "best_score": selected.assessment.final_score,
+                        "passed": selected.assessment.passed,
+                        "candidate_id": selected.candidate.candidate_id,
+                    },
+                )
+                if not selected.assessment.passed:
+                    failures.append({"provider": provider, "reason": "low_match_score"})
+                    await self._publish_fallback(
+                        run=run,
+                        slot=slot,
+                        provider=provider,
+                        ranked_next=decision.fallback_chain[attempt_index:],
+                    )
+                    continue
+
+                payload = await self._generate_first_available_payload(
+                    service=service,
+                    slot=active_slot,
+                    ranked=ranked,
+                    context=context,
+                    run=run,
+                    provider=provider,
+                )
+                asset_id = new_prefixed_id("asset")
+                await self.events.publish(
+                    run_id=run.id,
+                    event="asset.storage.started",
+                    data={
+                        "slot_id": slot.slot_id,
+                        "provider": provider,
+                        "content_type": payload.content_type,
+                    },
+                )
+                stored = await self.storage.store_payload(
+                    payload=payload,
+                    context=context,
+                    slot=active_slot,
+                    asset_id=asset_id,
+                )
+                await self.events.publish(
+                    run_id=run.id,
+                    event="asset.storage.completed",
+                    data={
+                        "slot_id": slot.slot_id,
+                        "provider": provider,
+                        "storage_backend": stored.storage_backend,
+                        "storage_url": stored.storage_url,
+                    },
+                )
+                return await self._persist_asset_and_placement(
+                    run=run,
+                    article=article,
+                    slot=active_slot,
+                    payload=payload,
+                    stored=stored,
+                    asset_id=asset_id,
+                    decision_reason=decision.reason,
+                    fallback_chain=decision.fallback_chain,
+                    failures=failures,
+                )
+            except Exception as exc:
+                failures.append({"provider": provider, "reason": type(exc).__name__})
+                await self.events.publish(
+                    run_id=run.id,
+                    event="asset.provider.failed",
+                    data={
+                        "slot_id": slot.slot_id,
+                        "provider": provider,
+                        "error_code": type(exc).__name__,
+                        "fallback_next": decision.fallback_chain[attempt_index:],
+                    },
+                )
+                await self._publish_fallback(
+                    run=run,
+                    slot=slot,
+                    provider=provider,
+                    ranked_next=decision.fallback_chain[attempt_index:],
+                )
+
+        await self.events.publish(
+            run_id=run.id,
+            event="asset.slot.skipped",
+            data={"slot_id": slot.slot_id, "reason": "all_providers_failed", "failures": failures},
+        )
+        return None
+
+    async def _generate_first_available_payload(
+        self,
+        *,
+        service: Any,
+        slot: VisualSlotPlan,
+        ranked: list[Any],
+        context: ImageServiceContext,
+        run: ArticleRun,
+        provider: str,
+    ) -> GeneratedAssetPayload:
+        errors: list[str] = []
+        for selected in ranked:
+            try:
+                payload = await service.generate_payload(
+                    slot=slot,
+                    selected=selected,
+                    context=context,
+                )
+                if errors:
+                    payload.metadata["persistence_fallback_errors"] = errors
+                    await self.events.publish(
+                        run_id=run.id,
+                        event="asset.persistence.retried",
+                        data={
+                            "slot_id": slot.slot_id,
+                            "provider": provider,
+                            "selected_candidate_id": selected.candidate.candidate_id,
+                            "error_count": len(errors),
+                        },
+                    )
+                return payload
+            except Exception as exc:
+                errors.append(f"{selected.candidate.candidate_id}:{type(exc).__name__}")
+        raise ValueError("all_candidates_failed")
+
+    async def _persist_asset_and_placement(
+        self,
+        *,
+        run: ArticleRun,
+        article: Article,
+        slot: VisualSlotPlan,
+        payload: GeneratedAssetPayload,
+        stored: StoredAsset,
+        asset_id: str,
+        decision_reason: str,
+        fallback_chain: list[str],
+        failures: list[dict[str, Any]],
+    ) -> tuple[dict[str, Any], AssetPlacementResult, str | None]:
+        match_score = int(payload.metadata.get("match_score", 0) or 0)
+        selected_reason = payload.metadata.get("selected_reason")
+        selected_candidate_id = payload.metadata.get("selected_candidate_id")
+        candidate_count = int(payload.metadata.get("candidate_count", 1) or 1)
+        provider_metadata = {
+            "provider": payload.provider,
+            "asset_type": payload.asset_type,
+            "source_url": payload.source_url,
+            "author_name": payload.author_name,
+            "author_url": payload.author_url,
+            "model": payload.metadata.get("model"),
+            "mermaid_source": payload.metadata.get("mermaid_source"),
+            "diagram_type": payload.metadata.get("diagram_type"),
+            "icon_id": payload.metadata.get("icon_id"),
+            "icon_prefix": payload.metadata.get("icon_prefix"),
+            "icon_name": payload.metadata.get("icon_name"),
+            "license_title": payload.metadata.get("license_title"),
+            "license_url": payload.metadata.get("license_url"),
+            "safe_search": payload.metadata.get("safe_search"),
+            "meme_query": payload.metadata.get("meme_query"),
+            "persistence_status": payload.metadata.get("persistence_status"),
+        }
+        metadata = {
+            **payload.metadata,
+            "slot_id": slot.slot_id,
+            "section_id": slot.section_id,
+            "target_block_id": slot.target_block_id,
+            "paragraph_index": slot.paragraph_index,
+            "anchor_hash": slot.anchor_hash,
+            "placement_kind": slot.placement_kind,
+            "insertion_rule": slot.insertion_rule,
+            "alt_text": slot.alt_text,
+            "caption": slot.caption,
+            "slot": {
+                "slot_id": slot.slot_id,
+                "section_id": slot.section_id,
+                "target_block_id": slot.target_block_id,
+                "paragraph_index": slot.paragraph_index,
+                "anchor_hash": slot.anchor_hash,
+                "placement_kind": slot.placement_kind,
+                "insertion_rule": slot.insertion_rule,
+                "visual_type": slot.visual_type,
+                "visual_intent": slot.visual_intent,
+                "paragraph_excerpt": slot.paragraph_excerpt,
+            },
+            "strategy": {
+                "selected_provider": payload.provider,
+                "fallback_chain": fallback_chain,
+                "decision_reason": decision_reason,
+                "failures": failures,
+            },
+            "candidate": {
+                "selected_candidate_id": selected_candidate_id,
+                "candidate_count": candidate_count,
+                "match_score": match_score,
+                "selected_reason": selected_reason,
+            },
+            "provider": provider_metadata,
+            "storage": stored.metadata,
+            "safety": {
+                "sanitized": payload.content_type == "image/svg+xml",
+                "risk_flags": payload.metadata.get("risk_flags", []),
+                "safe_search": payload.metadata.get("safe_search"),
+            },
+        }
+        asset = Asset(
+            id=asset_id,
+            user_id=run.user_id,
+            article_id=article.id,
+            run_id=run.id,
+            provider=payload.provider,
+            asset_type=payload.asset_type,
+            title=slot.caption,
+            prompt=slot.generation_prompt,
+            source_url=payload.source_url,
+            author_name=payload.author_name,
+            author_url=payload.author_url,
+            storage_url=stored.storage_url,
+            metadata_json=metadata,
+        )
+        self.session.add(asset)
+        await self.session.flush()
+        result = {
+            "slot_id": slot.slot_id,
+            "asset_id": asset.id,
+            "provider": asset.provider,
+            "asset_type": asset.asset_type,
+            "storage_url": asset.storage_url,
+            "source_url": asset.source_url,
+            "alt_text": slot.alt_text,
+            "caption": slot.caption,
+            "section_id": slot.section_id,
+            "target_block_id": slot.target_block_id,
+            "paragraph_index": slot.paragraph_index,
+            "anchor_hash": slot.anchor_hash,
+            "match_score": match_score,
+            "selected_reason": selected_reason,
+            "strategy_reason": decision_reason,
+            "storage_backend": stored.storage_backend,
+            "metadata": metadata,
+        }
+        placement = AssetPlacementResult(
+            slot_id=slot.slot_id,
+            asset_id=asset.id,
+            section_id=slot.section_id,
+            target_block_id=slot.target_block_id,
+            paragraph_index=slot.paragraph_index,
+            anchor_hash=slot.anchor_hash,
+            insert_after_block_id=slot.target_block_id,
+            markdown=f"![{slot.alt_text}]({asset.storage_url})\n\n*{slot.caption}*",
+            placement_reason=selected_reason or decision_reason,
+            match_score=match_score,
+        )
+        await self.events.publish(run_id=run.id, event="asset.completed", data=result)
+        await self.events.publish(
+            run_id=run.id,
+            event="asset.placement.completed",
+            data={
+                "asset_id": asset.id,
+                "slot_id": slot.slot_id,
+                "after_block_id": placement.insert_after_block_id,
+                "paragraph_index": placement.paragraph_index,
+            },
+        )
+        return result, placement, payload.source_url
+
+    async def _context_for_run(self, *, run: ArticleRun, article: Article) -> ImageServiceContext:
+        entitlements = set(
+            (
+                await self.session.execute(
+                    select(UserEntitlement.lookup_key).where(
+                        UserEntitlement.user_id == run.user_id,
+                        UserEntitlement.enabled.is_(True),
+                    )
+                )
+            ).scalars()
+        )
+        quota_rows = (
+            await self.session.execute(
+                select(QuotaBalance.quota_type, QuotaBalance.remaining_value).where(
+                    QuotaBalance.user_id == run.user_id,
+                )
+            )
+        ).all()
+        quota_snapshot = {quota_type: remaining_value for quota_type, remaining_value in quota_rows}
+        if self.settings.asset_provider_mock_mode:
+            entitlements.update(
+                {
+                    "pexels_search",
+                    "nano_banana",
+                    "ai_image_generation",
+                    "mermaid",
+                    "iconify",
+                    "meme_search",
+                    "svg",
+                }
+            )
+        return ImageServiceContext(
+            run_id=run.id,
+            article_id=article.id,
+            user_id=run.user_id,
+            target_platform=str(run.input_json.get("target_platform") or "wechat_longform"),
+            user_plan=str(run.input_json.get("plan") or "free"),
+            entitlements=entitlements,
+            quota_snapshot=quota_snapshot,
+        )
+
+    async def _publish_fallback(
+        self,
+        *,
+        run: ArticleRun,
+        slot: VisualSlotPlan,
+        provider: str,
+        ranked_next: list[str],
+    ) -> None:
+        if not ranked_next:
+            return
+        await self.events.publish(
+            run_id=run.id,
+            event="asset.provider.fallback",
+            data={
+                "slot_id": slot.slot_id,
+                "from_provider": provider,
+                "to_provider": ranked_next[0],
+            },
+        )

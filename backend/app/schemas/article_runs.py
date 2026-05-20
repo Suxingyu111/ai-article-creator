@@ -5,7 +5,15 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.enums import RunStatus
 
-VisualStrategy = Literal["pexels", "mermaid", "iconify", "giphy", "svg", "nano_banana"]
+VisualStrategy = Literal[
+    "pexels",
+    "nano_banana",
+    "mermaid",
+    "iconify",
+    "bing_meme",
+    "giphy",
+    "svg",
+]
 HitlMode = Literal["auto", "required"]
 
 

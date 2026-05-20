@@ -30,9 +30,9 @@ from app.schemas.auth import (
     UserSummary,
 )
 
-FREE_ENTITLEMENTS = ["basic_export", "pexels_search", "mermaid", "iconify"]
-PRO_ENTITLEMENTS = [*FREE_ENTITLEMENTS, "svg", "advanced_export", "giphy"]
-PREMIUM_ENTITLEMENTS = [*PRO_ENTITLEMENTS, "nano_banana", "priority_queue"]
+FREE_ENTITLEMENTS = ["basic_export", "pexels_search", "mermaid", "iconify", "svg"]
+PRO_ENTITLEMENTS = [*FREE_ENTITLEMENTS, "advanced_export", "meme_search", "giphy"]
+PREMIUM_ENTITLEMENTS = [*PRO_ENTITLEMENTS, "nano_banana", "ai_image_generation", "priority_queue"]
 
 PLAN_ENTITLEMENTS: dict[str, list[str]] = {
     PlanCode.free.value: FREE_ENTITLEMENTS,
@@ -65,7 +65,8 @@ VISUAL_STRATEGY_ENTITLEMENTS = {
     "pexels": "pexels_search",
     "mermaid": "mermaid",
     "iconify": "iconify",
-    "giphy": "giphy",
+    "bing_meme": "meme_search",
+    "giphy": "meme_search",
     "svg": "svg",
     "nano_banana": "nano_banana",
 }

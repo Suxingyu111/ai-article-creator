@@ -100,7 +100,7 @@ function parseMarkdownBlocks(markdown: string): RenderedMarkdownBlock[] {
 }
 
 function isPreviewableImageUrl(value: string) {
-  return value.startsWith('/generated-assets/') || value.startsWith('https://images.pexels.com/')
+  return value.startsWith('/generated-assets/') || value.startsWith('https://')
 }
 
 function nextCaption(lines: string[], startIndex: number) {

@@ -1,4 +1,11 @@
-export type VisualStrategy = 'pexels' | 'mermaid' | 'iconify' | 'giphy' | 'svg' | 'nano_banana'
+export type VisualStrategy =
+  | 'pexels'
+  | 'nano_banana'
+  | 'mermaid'
+  | 'iconify'
+  | 'bing_meme'
+  | 'giphy'
+  | 'svg'
 export type HitlMode = 'auto' | 'required'
 
 export type ArticleRunStatus =

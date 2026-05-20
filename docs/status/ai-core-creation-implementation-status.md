@@ -1,6 +1,6 @@
 # AI 核心创作流程实现状态
 
-更新时间：2026-05-20
+更新时间：2026-05-21
 
 ## 已完成范围
 
@@ -170,10 +170,32 @@
   - 新增后端回归测试覆盖扩展 query 采集、中文语义重叠、关键实体缺失拒绝和真实图片下载失败后的候选重试。
   - 浏览器验证使用隔离 SQLite 后端、真实 `PEXELS_API_KEY`、`ARTICLE_GENERATION_DISPATCH_MODE=local`、任务 `run_efa434853f6e43ee8966787232675ea7`：生成 3 张 Pexels JPG，`assets.provider=pexels`、`asset_type=image`、`storage_url` 均为 `.jpg`，`svg` 数量为 0，浏览器 console error 为 0。
   - 验证截图保存在 `output/browser-qa/pexels-real-image-fix-v2/`，包括 `editor-real-animal-1.png`、`editor-real-animal-2.png`、`editor-real-animal-3.png`，覆盖图 1、图 2、图 3 的正文内联位置和素材面板落库状态。
+- 2026-05-21 多来源智能配图服务补充：
+  - 新增 `app.services.images` 服务体系，包含 `ImageSearchService` 抽象接口、`ImageServiceRegistry`、`ImageServiceStrategy`、`VisualAssetOrchestrator` 和统一 storage 服务。
+  - 新增六类 provider：`PexelsImageSearchService`、`NanoBananaImageService`、`MermaidDiagramService`、`IconifyIconService`、`BingMemeImageService`、`SvgConceptDiagramService`。
+  - `ArticleCreationRunner` 的配图生成阶段已从直接调用 `AssetGenerator` 改为调用 `VisualAssetOrchestrator`，runner 不再关心每个 provider 的采集、生成和上传细节。
+  - 新增 `ASSET_PROVIDER_MOCK_MODE`，本地验证时六类 provider 都能生成带 provider 标识和段落语义的 SVG 素材，不依赖外部 API key。
+  - 新增 `ASSET_STORAGE_BACKEND`，当前支持 `local` 与 `tencent_cos` 两种 storage；生产可通过 COS 配置把最终素材统一上传腾讯云 COS。
+  - 新增策略事件 `asset.strategy.decided`、`asset.provider.started`、`asset.provider.failed`、`asset.provider.fallback`、`asset.storage.started`、`asset.storage.completed`，便于前端和排障查看 provider 决策链路。
+  - `VisualSlotPlan` 新增 `humor_meme` 类型、`intent_tags`、`risk_level`、`style_preset` 和 `provider_constraints`；`AssetCandidate` 新增 content type、license、provider score 和 risk flags 字段。
+  - `visual_preference` 新增 `bing_meme`，旧 `giphy` 会归一到表情包搜索能力；会员权益新增 `meme_search`。
+  - 新增后端测试覆盖策略器 provider 决策、六类 provider 本地生成、统一 storage 写入、runner 生成六类素材和段落插入位置。
+  - Iconify 真实模式会先通过 `/search` 检索候选，再调用 `/{prefix}/{name}.svg` 获取开源图标 SVG 并做安全清洗；mock 模式继续生成可验证的 Iconify SVG 卡片。
+  - 策略器现在会在真实模式下检查 `ai_image_generation` 剩余额度和 `MERMAID_CLI_PATH` 可执行性；Nano Banana 额度为 0 或 Mermaid CLI 不可用时会记录跳过原因并进入 fallback。
+  - Pexels 和 Bing 表情包下载现在会拒绝非图片 MIME 响应，避免把 HTML 错误页、拦截页或非图片内容写入素材库。
+  - Iconify 真实模式不再把裸图标 SVG 直接插入正文，而是生成包含图标、标题、段落意图、段落摘要和授权 metadata 的语义图标卡片。
+  - `assets.metadata_json` 从扁平字段扩展为 `slot`、`strategy`、`candidate`、`provider`、`storage`、`safety` 分层结构，同时保留 `section_id`、`target_block_id`、`paragraph_index`、`match_score` 等前端常用顶层字段。
+  - 腾讯云 COS storage 已用 fake client 覆盖对象 key、公开 URL、`Cache-Control`、`ContentType` 和上传 metadata；对象 key 按 `article-assets/users/{user_id}/articles/{article_id}/runs/{run_id}/slots/{slot_id}/{provider}-{asset_id}.{ext}` 生成。
+  - 前端工作台已订阅新增策略、provider、候选评分、storage 和正文插入事件，编辑器正文图片预览支持腾讯云 COS / CDN 的 `https://` URL。
+  - 素材策略面板现在展示中文 provider 名称、素材类型、存储后端、来源/授权、fallback 链、段落位置、匹配分和选择理由，便于浏览器验收时判断图片为何插入该段落。
+  - 新增并回归 `backend/tests/test_multi_source_image_services.py`，覆盖额度/CLI 降级、Iconify 语义卡片、外部下载 MIME 拦截、COS storage 和分层 metadata。
+  - 浏览器验证使用隔离 SQLite 后端、`ARTICLE_GENERATION_DISPATCH_MODE=local`、`ASSET_PROVIDER_MOCK_MODE=true`、`MAX_ASSET_SLOTS_PER_ARTICLE=6`：任务 `run_aac75d72f5d640acb8c63e9f46911434` 成功生成并落库 6 个 provider 素材，分别插入 `section_1` 第 1/2 段、`section_2` 第 1/2 段、`section_3` 第 1/2 段，最终 Markdown 包含 6 个图片标记。
+  - 验证截图保存在 `output/playwright/multi-source-images/`，覆盖新建页六类选择、工作台六类素材落库、编辑器正文内联图片三处视图。
 
 ## 已知限制
 
-- 当前已接入 Pexels 候选池下载到本地静态目录、语义评分、关键实体校验、正文内联插入和 SVG fallback；尚未接入对象存储上传、图片压缩、素材清理任务和 Nano Banana/Gemini 生图。
+- 当前已接入 Pexels 候选池、Nano Banana provider、Mermaid provider、Iconify provider、Bing 表情包 provider、SVG 概念图 provider、策略选择器和本地/COS storage 抽象；真实 Gemini、Bing、COS 和 Mermaid CLI 在生产环境仍需要配置对应凭证或运行时依赖。
+- 当前图片压缩和过期素材清理任务尚未实现。
 - 当前结构化智能体已支持 schema 语义重试；正文流式输出仍主要依赖模型直接生成 Markdown，尚未做正文级语义重写。
 - SSE 实时模式当前基于数据库轮询，尚未升级为 Redis Stream 阻塞订阅。
 - worker 重启后的 checkpoint 恢复尚未实现，异常时任务会进入 `failed`。

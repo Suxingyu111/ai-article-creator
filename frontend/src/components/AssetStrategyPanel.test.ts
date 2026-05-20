@@ -31,4 +31,46 @@ describe('AssetStrategyPanel', () => {
     expect(wrapper.text()).toContain('匹配 88')
     expect(wrapper.text()).toContain('候选素材与段落意图匹配')
   })
+
+  it('shows provider type source and fallback evidence for multi-source assets', () => {
+    const wrapper = mount(AssetStrategyPanel, {
+      props: {
+        assets: [
+          {
+            id: 'asset_mermaid',
+            provider: 'mermaid',
+            asset_type: 'diagram',
+            title: 'AI 配图生成流程',
+            storage_url: '/generated-assets/run_123/diagram.svg',
+            metadata: {
+              slot: {
+                section_id: 'section_2',
+                paragraph_index: 2,
+              },
+              strategy: {
+                fallback_chain: ['mermaid', 'svg'],
+                decision_reason: '段落包含流程说明，流程图更适合解释。',
+              },
+              candidate: {
+                match_score: 91,
+                selected_reason: '流程结构与段落步骤匹配。',
+              },
+              provider: {
+                provider: 'mermaid',
+                asset_type: 'diagram',
+              },
+              storage: {
+                backend: 'local',
+              },
+            },
+          },
+        ],
+      },
+    })
+
+    expect(wrapper.text()).toContain('Mermaid 图表 / 流程图 / local')
+    expect(wrapper.text()).toContain('来源：系统生成')
+    expect(wrapper.text()).toContain('降级链：mermaid → svg')
+    expect(wrapper.text()).toContain('流程结构与段落步骤匹配')
+  })
 })

@@ -151,7 +151,7 @@ async def test_article_creation_runner_auto_mode_completes_article_without_hitl_
     assert "## 配图建议" not in versions[0].content_markdown
     assert "<!-- asset-slot:" in versions[0].content_markdown
     assert assets
-    assert (tmp_path / run_id / "asset_slot_1.svg").exists()
+    assert list((tmp_path / run_id).glob("*.svg"))
     assert assets[0].metadata_json["target_block_id"].startswith("section_")
     assert assets[0].metadata_json["paragraph_index"] == 1
     assert assets[0].metadata_json["match_score"] >= 70

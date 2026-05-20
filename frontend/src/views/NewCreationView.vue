@@ -18,17 +18,17 @@ const form = reactive<ArticleRunCreateRequest>({
   tone: '专业但易懂',
   target_platform: 'wechat_longform',
   expected_length: 3000,
-  visual_preference: ['pexels', 'mermaid', 'iconify'],
+  visual_preference: ['pexels', 'mermaid', 'iconify', 'svg'],
   hitl_mode: 'auto',
 })
 
 const visualOptions: Array<{ label: string; value: VisualStrategy }> = [
   { label: 'Pexels 图库', value: 'pexels' },
+  { label: 'Nano Banana 生图', value: 'nano_banana' },
   { label: 'Mermaid 图表', value: 'mermaid' },
   { label: 'Iconify 图标', value: 'iconify' },
-  { label: 'GIPHY 表情包', value: 'giphy' },
+  { label: '表情包搜索', value: 'bing_meme' },
   { label: 'SVG 概念图', value: 'svg' },
-  { label: 'Nano Banana', value: 'nano_banana' },
 ]
 
 async function submit() {

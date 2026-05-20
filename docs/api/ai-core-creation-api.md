@@ -1,6 +1,6 @@
 # AI 核心创作流程接口文档
 
-更新时间：2026-05-20
+更新时间：2026-05-21
 
 本文档记录 AI 核心创作流程本批次新增和变更的接口行为，覆盖创作任务异步执行、默认自动创作闭环、可选 Human-in-the-loop 标题/大纲确认、SSE 实时事件、文章管理、文章版本读取和素材读取。用户认证、CSRF、会员权益和基础错误结构沿用 `docs/api/user-module-api.md` 与 `docs/api/backend-initial-api.md`。
 
@@ -64,7 +64,9 @@ interface ArticleRunCreateRequest {
   tone?: string | null;
   target_platform?: string;
   expected_length?: number;
-  visual_preference?: Array<"pexels" | "mermaid" | "iconify" | "giphy" | "svg" | "nano_banana">;
+  visual_preference?: Array<
+    "pexels" | "nano_banana" | "mermaid" | "iconify" | "bing_meme" | "giphy" | "svg"
+  >;
   hitl_mode?: HitlMode;
 }
 ```
@@ -243,11 +245,17 @@ const source = new EventSource(`/api/articles/runs/${runId}/events?follow=true`,
 | `asset.semantic_blocks.created` | 正文语义段落锚点已解析完成，包含 `block_count` 和 `section_count`。 |
 | `asset.plan.created` | 配图计划已生成。 |
 | `asset.slot.started` | 某个配图槽开始处理，包含 `slot_id`、`section_id`、`target_block_id` 和 `provider`。 |
+| `asset.strategy.decided` | 多来源配图策略器已完成 provider 决策，包含 `selected_provider`、`fallback_chain` 和 `reason`。 |
+| `asset.provider.started` | 开始尝试某个 provider，包含 `slot_id`、`provider` 和 `attempt_index`。 |
+| `asset.provider.failed` | 某个 provider 采集、生成或持久化失败，包含 `error_code` 和后续 fallback。 |
+| `asset.provider.fallback` | 当前 provider 失败或低匹配后切换到下一个 provider。 |
 | `asset.candidates.created` | 某个配图槽候选素材已生成，包含 `provider`、`requested_provider` 和 `count`。 |
 | `asset.candidates.scored` | 某个配图槽候选素材已完成匹配评分，包含 `best_score`、`passed` 和 `candidate_id`。 |
 | `asset.slot.skipped` | 某个配图槽因低匹配、无候选或 provider 失败被跳过。 |
 | `asset.persistence.retried` | 真实图库候选下载失败后，系统已按评分顺序尝试下一个候选，包含 `slot_id`、最终 `selected_candidate_id` 和 `error_count`。 |
-| `asset.completed` | 某个素材已生成或持久化，包含 `provider`、`asset_type`、`storage_url`、`alt_text`、`caption`、`target_block_id` 和 `match_score`。 |
+| `asset.storage.started` | 最终素材开始写入统一存储，包含 `provider` 和 `content_type`。 |
+| `asset.storage.completed` | 最终素材已写入本地存储或腾讯云 COS，包含 `storage_backend` 和 `storage_url`。 |
+| `asset.completed` | 某个素材已生成或持久化，包含 `provider`、`asset_type`、`storage_url`、`alt_text`、`caption`、`target_block_id`、`match_score`、`selected_reason`、`storage_backend` 和分层 `metadata`。 |
 | `asset.placement.completed` | 某个素材已根据正文锚点插入目标段落之后。 |
 | `asset.all_completed` | 所有素材处理完成，包含 `asset_count` 和 `skipped_count`。 |
 | `article.version.created` | 文章版本已创建。 |
@@ -365,11 +373,17 @@ interface ArticleListItem {
 
 素材响应现在会返回正文内联位置信息。前端应优先使用 `section_id`、`target_block_id`、`paragraph_index`、`match_score` 和 `selected_reason` 展示图片所属段落和匹配证据；完整调试信息仍保存在 `metadata` 中。
 
-`storage_url` 当前有两种来源：
+`storage_url` 由统一素材存储层返回：
 
-- 配置 `PEXELS_API_KEY` 且配图槽选择 `pexels` 时，后端会调用 Pexels Search API，下载选中的图片到 `GENERATED_ASSETS_DIR`，并返回 `/generated-assets/{run_id}/{slot_id}.jpg` 这类本地静态 URL。
-- 未配置 Pexels、Pexels 无结果或候选语义评分低于槽位阈值时，后端会生成安全 SVG 概念图文件，并返回 `/generated-assets/{run_id}/{slot_id}.svg`。即使模型只返回 `pexels`，工作流也会自动追加 `svg` 作为系统级兜底，避免文章无图。
-- 如果某个 Pexels 候选图片下载失败，后端不会立即退回 SVG，而是按 `AssetSelector` 的评分顺序尝试下一个真实图片候选；只有全部真实候选持久化失败时，才使用 SVG 兜底。发生候选下载重试时会写入 `asset.persistence.retried` 事件，素材 `metadata.persistence_fallback_errors` 会保留失败候选和错误类型。
+- `ASSET_STORAGE_BACKEND=local` 时返回 `/generated-assets/{run_id}/{slot_id}-{provider}-{asset_id}.{ext}`。
+- `ASSET_STORAGE_BACKEND=tencent_cos` 时返回 `COS_PUBLIC_BASE_URL` 或 COS 公网 URL。
+- Pexels、Nano Banana、Mermaid、Iconify、表情包搜索和 SVG 概念图都会先生成最终 payload，再统一写入 storage。
+- 系统只上传最终选中的素材，不上传全部候选。
+- Provider 失败、低匹配、下载失败或缺少配置时，会按 `ImageServiceStrategy` 的 `fallback_chain` 尝试下一个 provider。
+- `nano_banana` 会在策略层检查 `ai_image_generation` 权益和剩余额度；额度为 0 时自动跳过并 fallback。
+- `mermaid` 在真实模式下会检查 `MERMAID_CLI_PATH` 是否可执行；CLI 不可用时自动跳过并 fallback。
+- 外部下载的 Pexels / 表情包素材必须返回受支持图片 MIME，目前支持 `image/jpeg`、`image/png` 和 `image/webp`；`text/html` 等响应会被拒绝并触发候选重试或 provider fallback。
+- Iconify 真实模式不会把裸图标直接插入正文，而是先清洗 SVG，再生成带标题、段落意图和来源 metadata 的统一图标卡片 SVG。
 
 前端本地开发需要代理 `/generated-assets` 到后端；生产环境需要保证该路径由 API 服务或同域静态服务托管。
 
@@ -381,12 +395,12 @@ interface ArticleListItem {
     "id": "asset_123",
     "article_id": "article_123",
     "run_id": "run_123",
-    "provider": "pexels",
-    "asset_type": "image",
+    "provider": "mermaid",
+    "asset_type": "diagram",
     "title": "知识管理行动闭环",
-    "prompt": "knowledge management loop",
-    "source_url": "https://www.pexels.com/photo/example-42/",
-    "storage_url": "/generated-assets/run_123/asset_slot_1.jpg",
+    "prompt": "展示输入、整理、行动三步流程",
+    "source_url": null,
+    "storage_url": "/generated-assets/run_123/asset_slot_1-mermaid-asset_123.svg",
     "section_id": "section_1",
     "target_block_id": "section_1_p1",
     "paragraph_index": 1,
@@ -405,9 +419,54 @@ interface ArticleListItem {
       "caption": "AI 让知识管理从信息堆积转向行动闭环。",
       "match_score": 86,
       "selected_reason": "候选素材与段落意图匹配，综合评分 86。",
-      "persistence_status": "local_downloaded",
-      "photographer": "Pexels Photographer",
-      "photographer_url": "https://www.pexels.com/@photographer"
+      "persistence_status": "mermaid_rendered",
+      "slot": {
+        "slot_id": "asset_slot_1",
+        "section_id": "section_1",
+        "target_block_id": "section_1_p1",
+        "paragraph_index": 1,
+        "anchor_hash": "a8f2c91e",
+        "placement_kind": "inline",
+        "insertion_rule": "after_paragraph",
+        "visual_type": "diagram",
+        "visual_intent": "围绕段落内容配图",
+        "paragraph_excerpt": "AI 让知识管理从信息堆积转向行动闭环。"
+      },
+      "strategy": {
+        "selected_provider": "mermaid",
+        "fallback_chain": ["mermaid", "svg"],
+        "decision_reason": "段落包含流程、结构或步骤说明，优先使用 Mermaid 图表。",
+        "failures": []
+      },
+      "candidate": {
+        "selected_candidate_id": "mermaid_asset_slot_1",
+        "candidate_count": 1,
+        "match_score": 86,
+        "selected_reason": "候选素材与段落意图匹配，综合评分 86。"
+      },
+      "provider": {
+        "provider": "mermaid",
+        "asset_type": "diagram",
+        "source_url": null,
+        "author_name": null,
+        "author_url": null,
+        "model": null,
+        "mermaid_source": "flowchart TD\n    A[输入] --> B[处理]\n    B --> C[输出]\n",
+        "diagram_type": "flowchart",
+        "persistence_status": "mermaid_rendered"
+      },
+      "storage": {
+        "backend": "local",
+        "key": "run_123/asset_slot_1-mermaid-asset_123.svg",
+        "content_type": "image/svg+xml",
+        "size_bytes": 2048,
+        "checksum_sha256": "..."
+      },
+      "safety": {
+        "sanitized": true,
+        "risk_flags": [],
+        "safe_search": null
+      }
     },
     "created_at": "2026-05-19T10:00:00Z"
   }
@@ -491,6 +550,21 @@ interface ArticleAsset {
 | `ARTICLE_GENERATION_DISPATCH_MODE` | `disabled` | `local` 时由 API 进程后台执行；`arq` 时派发独立 worker。 |
 | `PEXELS_API_KEY` | `null` | Pexels API key。配置后 `pexels` 配图槽会搜索真实图库图片。 |
 | `PEXELS_API_BASE_URL` | `https://api.pexels.com` | Pexels API base URL，测试环境可替换为 mock 服务。 |
+| `GEMINI_API_KEY` | `null` | Gemini / Nano Banana 图片生成 API key。 |
+| `GEMINI_IMAGE_MODEL` | `gemini-2.5-flash-image` | Nano Banana 图片模型名，可按 Google 当前可用模型调整。 |
+| `ICONIFY_API_BASE_URL` | `https://api.iconify.design` | Iconify 搜索和 SVG API base URL。 |
+| `BING_IMAGE_SEARCH_ENDPOINT` | `https://api.bing.microsoft.com/v7.0/images/search` | Bing Image Search API endpoint。 |
+| `BING_SEARCH_API_KEY` | `null` | Bing 图片搜索 API key，用于表情包搜索。 |
+| `MERMAID_CLI_PATH` | `mmdc` | Mermaid CLI 命令路径。 |
+| `MERMAID_RENDER_TIMEOUT_SECONDS` | `20` | Mermaid CLI 渲染超时时间。 |
+| `ASSET_PROVIDER_MOCK_MODE` | `false` | 本地验证开关。开启后六种 provider 都生成本地可验证 SVG，不调用外部 API。 |
+| `ASSET_STORAGE_BACKEND` | `local` | `local` 或 `tencent_cos`。 |
+| `COS_SECRET_ID` / `COS_SECRET_KEY` | `null` | 腾讯云 COS 凭证。 |
+| `COS_REGION` / `COS_BUCKET` | `null` | 腾讯云 COS 地域和 bucket。 |
+| `COS_PUBLIC_BASE_URL` | `null` | COS CDN 或公网访问 base URL。 |
+| `COS_ASSET_PREFIX` | `article-assets` | COS 对象 key 前缀。 |
+| `MAX_ASSET_BYTES` | `8388608` | 单个素材最大字节数。 |
+| `MAX_ASSET_SLOTS_PER_ARTICLE` | `5` | 单篇文章默认最大自动配图槽位数。 |
 | `GENERATED_ASSETS_DIR` | `generated-assets` | 后端保存下载图片和生成 SVG 的本地目录。相对路径按 API 进程工作目录解析。 |
 | `GENERATED_ASSETS_URL_PATH` | `/generated-assets` | 生成素材的公开访问路径，FastAPI 会挂载为静态文件服务。 |
 | `ASSET_DOWNLOAD_TIMEOUT_SECONDS` | `30` | Pexels 搜索和图片下载超时时间。 |

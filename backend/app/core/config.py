@@ -52,11 +52,48 @@ class Settings(BaseSettings):
         validation_alias="ARTICLE_GENERATION_DISPATCH_MODE",
     )
     gemini_api_key: str | None = Field(default=None, validation_alias="GEMINI_API_KEY")
+    gemini_image_model: str = Field(
+        default="gemini-2.5-flash-image",
+        validation_alias="GEMINI_IMAGE_MODEL",
+    )
     pexels_api_key: str | None = Field(default=None, validation_alias="PEXELS_API_KEY")
     pexels_api_base_url: str = Field(
         default="https://api.pexels.com",
         validation_alias="PEXELS_API_BASE_URL",
     )
+    iconify_api_base_url: str = Field(
+        default="https://api.iconify.design",
+        validation_alias="ICONIFY_API_BASE_URL",
+    )
+    bing_image_search_endpoint: str = Field(
+        default="https://api.bing.microsoft.com/v7.0/images/search",
+        validation_alias="BING_IMAGE_SEARCH_ENDPOINT",
+    )
+    bing_search_api_key: str | None = Field(default=None, validation_alias="BING_SEARCH_API_KEY")
+    mermaid_cli_path: str = Field(default="mmdc", validation_alias="MERMAID_CLI_PATH")
+    mermaid_render_timeout_seconds: int = Field(
+        default=20,
+        validation_alias="MERMAID_RENDER_TIMEOUT_SECONDS",
+    )
+    asset_provider_mock_mode: bool = Field(
+        default=False,
+        validation_alias="ASSET_PROVIDER_MOCK_MODE",
+    )
+    asset_storage_backend: Literal["local", "tencent_cos"] = Field(
+        default="local",
+        validation_alias="ASSET_STORAGE_BACKEND",
+    )
+    max_asset_bytes: int = Field(default=8 * 1024 * 1024, validation_alias="MAX_ASSET_BYTES")
+    max_asset_slots_per_article: int = Field(
+        default=5,
+        validation_alias="MAX_ASSET_SLOTS_PER_ARTICLE",
+    )
+    cos_secret_id: str | None = Field(default=None, validation_alias="COS_SECRET_ID")
+    cos_secret_key: str | None = Field(default=None, validation_alias="COS_SECRET_KEY")
+    cos_region: str | None = Field(default=None, validation_alias="COS_REGION")
+    cos_bucket: str | None = Field(default=None, validation_alias="COS_BUCKET")
+    cos_public_base_url: str | None = Field(default=None, validation_alias="COS_PUBLIC_BASE_URL")
+    cos_asset_prefix: str = Field(default="article-assets", validation_alias="COS_ASSET_PREFIX")
     giphy_api_key: str | None = Field(default=None, validation_alias="GIPHY_API_KEY")
     stripe_secret_key: str | None = Field(default=None, validation_alias="STRIPE_SECRET_KEY")
     stripe_webhook_secret: str | None = Field(
