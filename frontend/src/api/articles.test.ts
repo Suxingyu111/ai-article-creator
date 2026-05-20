@@ -62,7 +62,13 @@ describe('articles API client', () => {
             prompt: 'knowledge management loop',
             source_url: null,
             storage_url: '/generated-assets/run_123/asset_slot_1.svg',
-            metadata: { slot_id: 'asset_slot_1' },
+            section_id: 'section_1',
+            target_block_id: 'section_1_p1',
+            paragraph_index: 1,
+            placement_kind: 'inline',
+            match_score: 86,
+            selected_reason: '候选素材与段落意图匹配。',
+            metadata: { slot_id: 'asset_slot_1', match_score: 86 },
             created_at: '2026-05-19T10:00:00Z',
           },
         ]),
@@ -82,5 +88,7 @@ describe('articles API client', () => {
     )
     expect(result[0].provider).toBe('svg')
     expect(result[0].metadata.slot_id).toBe('asset_slot_1')
+    expect(result[0].target_block_id).toBe('section_1_p1')
+    expect(result[0].match_score).toBe(86)
   })
 })

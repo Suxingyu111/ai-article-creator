@@ -62,6 +62,12 @@ export interface ArticleAsset {
   prompt: string | null
   source_url: string | null
   storage_url: string | null
+  section_id?: string | null
+  target_block_id?: string | null
+  paragraph_index?: number | null
+  placement_kind?: string | null
+  match_score?: number | null
+  selected_reason?: string | null
   metadata: Record<string, unknown>
   created_at: string
 }

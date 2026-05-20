@@ -475,34 +475,6 @@ a {
   line-height: 1.8;
 }
 
-.article-image-previews {
-  display: grid;
-  gap: 12px;
-  margin-bottom: 14px;
-}
-
-.article-image-preview {
-  margin: 0;
-  overflow: hidden;
-  border: 1px solid var(--color-line);
-  border-radius: 7px;
-  background: #ffffff;
-}
-
-.article-image-preview img {
-  display: block;
-  width: 100%;
-  max-height: 360px;
-  object-fit: cover;
-  background: #eef2f7;
-}
-
-.article-image-preview figcaption {
-  padding: 9px 12px;
-  color: var(--color-muted);
-  font-size: 13px;
-}
-
 .article-editor h2 {
   margin: 0 0 16px;
   font-size: 25px;
@@ -516,6 +488,80 @@ a {
 
 .article-editor p {
   margin: 10px 0;
+}
+
+.rendered-article {
+  min-height: 360px;
+  max-width: 100%;
+  padding: 26px;
+  overflow: auto;
+  border: 1px solid var(--color-line);
+  border-radius: 7px;
+  background: #fffdf8;
+  color: #202623;
+  line-height: 1.82;
+}
+
+.rendered-article h1,
+.rendered-article h2,
+.rendered-article h3,
+.rendered-article p {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.rendered-article h1 {
+  margin: 0 0 20px;
+  font-size: 28px;
+  line-height: 1.25;
+  letter-spacing: 0;
+}
+
+.rendered-article h2 {
+  margin: 30px 0 12px;
+  font-size: 22px;
+  line-height: 1.35;
+  letter-spacing: 0;
+}
+
+.rendered-article h2:first-child,
+.rendered-article h1 + h2 {
+  margin-top: 0;
+}
+
+.rendered-article h3 {
+  margin: 24px 0 10px;
+  font-size: 18px;
+  line-height: 1.4;
+  letter-spacing: 0;
+}
+
+.rendered-article p {
+  margin: 12px 0;
+  color: #28302d;
+}
+
+.article-inline-image {
+  margin: 18px 0 20px;
+  overflow: hidden;
+  border: 1px solid var(--color-line);
+  border-radius: 7px;
+  background: #ffffff;
+}
+
+.article-inline-image img {
+  display: block;
+  width: 100%;
+  max-height: 420px;
+  object-fit: cover;
+  background: #eef2f7;
+}
+
+.article-inline-image figcaption {
+  padding: 10px 13px;
+  color: var(--color-muted);
+  font-size: 13px;
+  line-height: 1.5;
 }
 
 .article-editor blockquote {
@@ -597,6 +643,25 @@ a {
 
 .asset-result small {
   color: var(--color-muted);
+}
+
+.asset-placement,
+.asset-match {
+  display: inline-block;
+  margin-top: 4px;
+  margin-right: 8px;
+}
+
+.asset-match {
+  color: var(--color-teal) !important;
+  font-weight: 700;
+}
+
+.asset-reason {
+  margin: 6px 0 0;
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.45;
 }
 
 .plan-grid {

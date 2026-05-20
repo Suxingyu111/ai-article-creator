@@ -10,13 +10,13 @@ const props = defineProps<{
   markdown?: string | null
 }>()
 
-interface MarkdownImagePreview {
-  alt: string
-  src: string
-}
+type RenderedMarkdownBlock =
+  | { type: 'h1' | 'h2' | 'h3'; text: string }
+  | { type: 'paragraph'; text: string }
+  | { type: 'image'; alt: string; src: string; caption: string }
 
 const markdownContent = computed(() => props.markdown?.trim() ?? '')
-const imagePreviews = computed(() => extractMarkdownImages(markdownContent.value))
+const renderedBlocks = computed(() => parseMarkdownBlocks(markdownContent.value))
 
 const editor = useEditor({
   extensions: [
@@ -44,24 +44,79 @@ onBeforeUnmount(() => {
   editor.value?.destroy()
 })
 
-function extractMarkdownImages(markdown: string): MarkdownImagePreview[] {
-  const images: MarkdownImagePreview[] = []
-  const imagePattern = /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g
-  let match: RegExpExecArray | null
-  while ((match = imagePattern.exec(markdown)) !== null) {
-    const src = match[2]
-    if (isPreviewableImageUrl(src)) {
-      images.push({
-        alt: match[1],
-        src,
-      })
-    }
+function parseMarkdownBlocks(markdown: string): RenderedMarkdownBlock[] {
+  const blocks: RenderedMarkdownBlock[] = []
+  const lines = markdown.split(/\r?\n/)
+  let paragraph: string[] = []
+
+  function flushParagraph() {
+    const text = paragraph.join(' ').trim()
+    if (text) blocks.push({ type: 'paragraph', text: stripInlineMarkdown(text) })
+    paragraph = []
   }
-  return images
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index].trim()
+    if (!line) {
+      flushParagraph()
+      continue
+    }
+    if (line.startsWith('<!--')) {
+      flushParagraph()
+      continue
+    }
+    const image = line.match(/^!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)$/)
+    if (image) {
+      flushParagraph()
+      const caption = nextCaption(lines, index + 1)
+      blocks.push({
+        type: 'image',
+        alt: image[1],
+        src: image[2],
+        caption: caption.text,
+      })
+      if (caption.lineIndex >= 0) index = caption.lineIndex
+      continue
+    }
+    if (line.startsWith('### ')) {
+      flushParagraph()
+      blocks.push({ type: 'h3', text: line.slice(4).trim() })
+      continue
+    }
+    if (line.startsWith('## ')) {
+      flushParagraph()
+      blocks.push({ type: 'h2', text: line.slice(3).trim() })
+      continue
+    }
+    if (line.startsWith('# ')) {
+      flushParagraph()
+      blocks.push({ type: 'h1', text: line.slice(2).trim() })
+      continue
+    }
+    paragraph.push(line)
+  }
+  flushParagraph()
+  return blocks
 }
 
 function isPreviewableImageUrl(value: string) {
   return value.startsWith('/generated-assets/') || value.startsWith('https://images.pexels.com/')
+}
+
+function nextCaption(lines: string[], startIndex: number) {
+  for (let index = startIndex; index < Math.min(lines.length, startIndex + 3); index += 1) {
+    const line = lines[index]?.trim()
+    if (!line) continue
+    if (line.startsWith('*') && line.endsWith('*')) {
+      return { text: stripInlineMarkdown(line), lineIndex: index }
+    }
+    return { text: '', lineIndex: -1 }
+  }
+  return { text: '', lineIndex: -1 }
+}
+
+function stripInlineMarkdown(value: string) {
+  return value.replace(/^\*+|\*+$/g, '').trim()
 }
 </script>
 
@@ -77,13 +132,23 @@ function isPreviewableImageUrl(value: string) {
       <el-button size="small" type="primary" plain>局部重写</el-button>
     </div>
 
-    <div v-if="imagePreviews.length" class="article-image-previews">
-      <figure v-for="image in imagePreviews" :key="image.src" class="article-image-preview">
-        <img :src="image.src" :alt="image.alt" loading="lazy" />
-        <figcaption>{{ image.alt || '文章配图' }}</figcaption>
-      </figure>
-    </div>
-    <pre v-if="markdownContent" class="markdown-preview">{{ markdownContent }}</pre>
+    <article v-if="markdownContent" class="rendered-article">
+      <template v-for="(block, index) in renderedBlocks" :key="`${block.type}-${index}`">
+        <h1 v-if="block.type === 'h1'">{{ block.text }}</h1>
+        <h2 v-else-if="block.type === 'h2'">{{ block.text }}</h2>
+        <h3 v-else-if="block.type === 'h3'">{{ block.text }}</h3>
+        <figure v-else-if="block.type === 'image'" class="article-inline-image">
+          <img
+            v-if="isPreviewableImageUrl(block.src)"
+            :src="block.src"
+            :alt="block.alt"
+            loading="lazy"
+          />
+          <figcaption>{{ block.caption || block.alt || '文章配图' }}</figcaption>
+        </figure>
+        <p v-else data-block-type="paragraph">{{ block.text }}</p>
+      </template>
+    </article>
     <EditorContent v-else :editor="editor" />
   </section>
 </template>

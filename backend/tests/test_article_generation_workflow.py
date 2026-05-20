@@ -148,19 +148,30 @@ async def test_article_creation_runner_auto_mode_completes_article_without_hitl_
     assert versions[0].status == ArticleVersionStatus.completed.value
     assert versions[0].title == run.selected_title
     assert "AI 如何改变个人知识管理" in versions[0].content_markdown
+    assert "## 配图建议" not in versions[0].content_markdown
+    assert "<!-- asset-slot:" in versions[0].content_markdown
     assert assets
     assert (tmp_path / run_id / "asset_slot_1.svg").exists()
+    assert assets[0].metadata_json["target_block_id"].startswith("section_")
+    assert assets[0].metadata_json["paragraph_index"] == 1
+    assert assets[0].metadata_json["match_score"] >= 70
     assert "title_result" in run.state_json
     assert "outline_result" in run.state_json
     assert "body" in run.state_json
+    assert "body_semantic_blocks" in run.state_json
+    assert "asset_placements" in run.state_json
     assert "asset_results" in run.state_json
-    assert run.state_json["asset_plan"]["slots"][0]["provider"] == "pexels"
+    assert run.state_json["asset_plan"]["slots"][0]["provider_preference"][0] == "pexels"
+    assert "svg" in run.state_json["asset_plan"]["slots"][0]["provider_preference"]
     assert "run.started" in event_names
     assert "title.candidates.created" in event_names
     assert "outline.created" in event_names
     assert "body.delta" in event_names
+    assert "asset.semantic_blocks.created" in event_names
     assert "asset.candidates.created" in event_names
+    assert "asset.candidates.scored" in event_names
     assert "asset.completed" in event_names
+    assert "asset.placement.completed" in event_names
     assert "run.completed" == event_names[-1]
     assert "hitl.required" not in event_names
 

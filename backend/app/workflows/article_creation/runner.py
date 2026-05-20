@@ -9,12 +9,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.client import AIClient
 from app.ai.schemas import (
-    AssetPlan,
+    AssetPlacementResult,
     BodyResult,
     BodySection,
+    MarkdownSemanticBlock,
     OutlineResult,
     OutlineSection,
     TitleResult,
+    VisualAssetPlan,
+    VisualSlotPlan,
 )
 from app.core.config import Settings
 from app.core.errors import AppError
@@ -24,7 +27,10 @@ from app.models.assets import Asset
 from app.models.base import utc_now
 from app.models.enums import ArticleStatus, ArticleVersionStatus, RunStatus
 from app.models.observability import AgentExecutionLog
+from app.services.article_composer import ArticleComposer
 from app.services.asset_generation import AssetGenerator
+from app.services.asset_selection import AssetSelector
+from app.services.markdown_semantics import MarkdownSemanticParser
 from app.services.run_events import RunEventPublisher
 
 TERMINAL_STATUSES = {
@@ -49,6 +55,9 @@ class ArticleCreationRunner:
         self.events = RunEventPublisher(session=session, auto_commit=True)
         self.ai = AIClient(settings=settings)
         self.asset_generator = AssetGenerator(settings=settings)
+        self.asset_selector = AssetSelector()
+        self.markdown_parser = MarkdownSemanticParser()
+        self.article_composer = ArticleComposer()
 
     async def run(self, run_id: str) -> None:
         run = await self._get_run(run_id)
@@ -177,22 +186,51 @@ class ArticleCreationRunner:
         )
 
         await self._set_status(run, RunStatus.generating_assets)
-        asset_plan = await self._plan_assets(run, run.selected_title, outline_result, body_result)
+        semantic_blocks = self.markdown_parser.parse_body(body_result)
+        run.state_json = {
+            **(run.state_json or {}),
+            "body_semantic_blocks": [block.model_dump() for block in semantic_blocks],
+        }
+        await self.events.publish(
+            run_id=run.id,
+            event="asset.semantic_blocks.created",
+            data={
+                "block_count": len(semantic_blocks),
+                "section_count": len({block.section_id for block in semantic_blocks}),
+            },
+        )
+
+        asset_plan = await self._plan_assets(
+            run,
+            run.selected_title,
+            outline_result,
+            body_result,
+            semantic_blocks,
+        )
         run.state_json = {**(run.state_json or {}), "asset_plan": asset_plan.model_dump()}
         await self.events.publish(
             run_id=run.id,
             event="asset.plan.created",
             data=asset_plan.model_dump(),
         )
-        asset_results = await self._generate_assets(run, article, asset_plan)
+        asset_results, placements = await self._generate_assets(run, article, asset_plan)
 
-        final_markdown = _append_assets_to_markdown(body_result.full_markdown, asset_results)
+        composed = self.article_composer.compose(
+            markdown=body_result.full_markdown,
+            blocks=semantic_blocks,
+            placements=placements,
+        )
         version = await self._create_version(
             article=article,
             title=run.selected_title,
             outline=approved_outline,
-            content_markdown=final_markdown,
+            content_markdown=composed.content_markdown,
             asset_results=asset_results,
+            content_json={
+                **composed.content_json,
+                "assets": asset_results,
+                "markdown": composed.content_markdown,
+            },
         )
         article.current_version_id = version.id
         article.status = ArticleStatus.completed.value
@@ -202,6 +240,8 @@ class ArticleCreationRunner:
             **(run.state_json or {}),
             "approved_outline": approved_outline,
             "asset_results": asset_results,
+            "asset_placements": [placement.model_dump() for placement in placements],
+            "article_composer_warnings": composed.warnings,
             "version_id": version.id,
         }
         await self.events.publish(
@@ -457,39 +497,38 @@ class ArticleCreationRunner:
         run: ArticleRun,
         selected_title: str,
         outline_result: OutlineResult,
-        _: BodyResult,
-    ) -> AssetPlan:
+        body_result: BodyResult,
+        semantic_blocks: list[MarkdownSemanticBlock],
+    ) -> VisualAssetPlan:
         await self._log_agent_start(run, "asset_analysis_agent")
-        first_section = outline_result.outline[0]
+        first_block = _first_visual_block(semantic_blocks)
         preferred_provider = _preferred_asset_provider(run)
-        fallback = {
-            "slots": [
-                {
-                    "id": "asset_slot_1",
-                    "section_id": first_section.id,
-                    "insert_after_heading": first_section.title,
-                    "intent": "展示知识管理从混乱到清晰的变化",
-                    "provider": preferred_provider,
-                    "query": selected_title,
-                    "alt_text": "AI 帮助个人知识管理形成清晰行动闭环",
-                    "caption": "AI 让知识管理从信息堆积转向行动闭环。",
-                    "priority": 1,
-                }
-            ]
-        }
+        fallback_slot = _fallback_visual_slot(
+            slot_id="asset_slot_1",
+            block=first_block,
+            selected_title=selected_title,
+            preferred_provider=preferred_provider,
+        )
+        fallback = {"slots": [fallback_slot.model_dump()]}
         result = await self._complete_schema_json(
-            schema=AssetPlan,
+            schema=VisualAssetPlan,
             model=self.settings.deepseek_model_fast,
             messages=_schema_messages(
-                AssetPlan,
+                VisualAssetPlan,
                 (
-                    "请为中文长文规划 1-3 个配图槽位，配图要服务正文理解，优先给出可搜索关键词。\n"
+                    "请为中文长文规划 1-3 个配图槽位。配图必须绑定具体正文段落，"
+                    "不能只根据标题泛泛规划，也不能把所有图片放在文章顶部或尾部。\n"
                     f"文章标题：《{selected_title}》\n"
-                    f"大纲：{json.dumps(outline_result.model_dump(), ensure_ascii=False)}"
+                    f"大纲：{json.dumps(outline_result.model_dump(), ensure_ascii=False)}\n"
+                    f"正文：{body_result.full_markdown[:6000]}\n"
+                    "可选正文段落锚点："
+                    f"{_semantic_blocks_json(semantic_blocks)}\n"
+                    f"优先 provider：{preferred_provider}"
                 ),
             ),
             fallback=fallback,
         )
+        result = _normalize_visual_asset_plan(result)
         await self._log_agent_completed(
             run,
             "asset_analysis_agent",
@@ -501,27 +540,113 @@ class ArticleCreationRunner:
         self,
         run: ArticleRun,
         article: Article,
-        asset_plan: AssetPlan,
-    ) -> list[dict[str, Any]]:
+        asset_plan: VisualAssetPlan,
+    ) -> tuple[list[dict[str, Any]], list[AssetPlacementResult]]:
         await self._log_agent_start(run, "asset_generation_agent")
         results: list[dict[str, Any]] = []
+        placements: list[AssetPlacementResult] = []
+        used_source_urls: set[str] = set()
         for slot in asset_plan.slots:
+            active_slot = slot
             await self.events.publish(
                 run_id=run.id,
                 event="asset.slot.started",
-                data={"slot_id": slot.id, "provider": slot.provider},
+                data={
+                    "slot_id": slot.slot_id,
+                    "section_id": slot.section_id,
+                    "target_block_id": slot.target_block_id,
+                    "provider": slot.provider_preference[0],
+                },
             )
-            generated_asset = await self.asset_generator.generate(run_id=run.id, slot=slot)
+            candidates = await self.asset_generator.collect_candidates(slot=slot)
             await self.events.publish(
                 run_id=run.id,
                 event="asset.candidates.created",
                 data={
-                    "slot_id": slot.id,
-                    "provider": generated_asset.provider,
-                    "requested_provider": slot.provider,
-                    "count": generated_asset.metadata.get("candidate_count", 1),
+                    "slot_id": slot.slot_id,
+                    "provider": (
+                        candidates[0].provider if candidates else slot.provider_preference[0]
+                    ),
+                    "requested_provider": slot.provider_preference[0],
+                    "count": len(candidates),
                 },
             )
+            ranked_candidates = self.asset_selector.rank_candidates(
+                slot=active_slot,
+                candidates=candidates,
+                used_source_urls=used_source_urls,
+            )
+            selected = ranked_candidates[0]
+            await self.events.publish(
+                run_id=run.id,
+                event="asset.candidates.scored",
+                data={
+                    "slot_id": slot.slot_id,
+                    "best_score": selected.assessment.final_score,
+                    "passed": selected.assessment.passed,
+                    "candidate_id": selected.candidate.candidate_id,
+                },
+            )
+            if not selected.assessment.passed and "svg" in slot.provider_preference:
+                active_slot = slot.model_copy(
+                    update={"provider_preference": ["svg"], "visual_type": "concept_svg"}
+                )
+                candidates = await self.asset_generator.collect_candidates(slot=active_slot)
+                await self.events.publish(
+                    run_id=run.id,
+                    event="asset.candidates.created",
+                    data={
+                        "slot_id": active_slot.slot_id,
+                        "provider": candidates[0].provider if candidates else "svg",
+                        "requested_provider": "svg",
+                        "count": len(candidates),
+                    },
+                )
+                ranked_candidates = self.asset_selector.rank_candidates(
+                    slot=active_slot,
+                    candidates=candidates,
+                    used_source_urls=used_source_urls,
+                )
+                selected = ranked_candidates[0]
+                await self.events.publish(
+                    run_id=run.id,
+                    event="asset.candidates.scored",
+                    data={
+                        "slot_id": active_slot.slot_id,
+                        "best_score": selected.assessment.final_score,
+                        "passed": selected.assessment.passed,
+                        "candidate_id": selected.candidate.candidate_id,
+                    },
+                )
+            if not selected.assessment.passed:
+                await self.events.publish(
+                    run_id=run.id,
+                    event="asset.slot.skipped",
+                    data={
+                        "slot_id": slot.slot_id,
+                        "reason": selected.assessment.rejected_reason or "low_match_score",
+                    },
+                )
+                continue
+            generated_asset, selected, persistence_errors = (
+                await self.asset_generator.persist_first_available(
+                    run_id=run.id,
+                    slot=active_slot,
+                    ranked_candidates=ranked_candidates,
+                )
+            )
+            if selected.candidate.source_url:
+                used_source_urls.add(selected.candidate.source_url)
+            if persistence_errors:
+                await self.events.publish(
+                    run_id=run.id,
+                    event="asset.persistence.retried",
+                    data={
+                        "slot_id": active_slot.slot_id,
+                        "selected_candidate_id": selected.candidate.candidate_id,
+                        "error_count": len(persistence_errors),
+                    },
+                )
             asset = Asset(
                 id=new_prefixed_id("asset"),
                 user_id=run.user_id,
@@ -529,42 +654,79 @@ class ArticleCreationRunner:
                 run_id=run.id,
                 provider=generated_asset.provider,
                 asset_type=generated_asset.asset_type,
-                title=slot.caption,
-                prompt=slot.query,
+                title=active_slot.caption,
+                prompt=active_slot.generation_prompt,
                 source_url=generated_asset.source_url,
                 storage_url=generated_asset.storage_url,
                 metadata_json={
                     **generated_asset.metadata,
-                    "slot_id": slot.id,
-                    "section_id": slot.section_id,
-                    "alt_text": slot.alt_text,
-                    "caption": slot.caption,
+                    "slot_id": active_slot.slot_id,
+                    "section_id": active_slot.section_id,
+                    "alt_text": active_slot.alt_text,
+                    "caption": active_slot.caption,
                 },
             )
             self.session.add(asset)
             await self.session.flush()
             result = {
-                "slot_id": slot.id,
+                "slot_id": active_slot.slot_id,
                 "asset_id": asset.id,
                 "provider": asset.provider,
                 "asset_type": asset.asset_type,
                 "storage_url": asset.storage_url,
-                "alt_text": slot.alt_text,
-                "caption": slot.caption,
+                "alt_text": active_slot.alt_text,
+                "caption": active_slot.caption,
+                "section_id": active_slot.section_id,
+                "target_block_id": active_slot.target_block_id,
+                "paragraph_index": active_slot.paragraph_index,
+                "anchor_hash": active_slot.anchor_hash,
+                "match_score": generated_asset.metadata.get("match_score", 0),
             }
             results.append(result)
+            placement = AssetPlacementResult(
+                slot_id=active_slot.slot_id,
+                asset_id=asset.id,
+                section_id=active_slot.section_id,
+                target_block_id=active_slot.target_block_id,
+                paragraph_index=active_slot.paragraph_index,
+                anchor_hash=active_slot.anchor_hash,
+                insert_after_block_id=active_slot.target_block_id,
+                markdown=(
+                    f"![{active_slot.alt_text}]({asset.storage_url})\n\n"
+                    f"*{active_slot.caption}*"
+                ),
+                placement_reason=(
+                    generated_asset.metadata.get("selected_reason")
+                    or "图片语义与目标段落匹配。"
+                ),
+                match_score=int(generated_asset.metadata.get("match_score", 0)),
+            )
+            placements.append(placement)
             await self.events.publish(
                 run_id=run.id,
                 event="asset.completed",
                 data=result,
             )
+            await self.events.publish(
+                run_id=run.id,
+                event="asset.placement.completed",
+                data={
+                    "asset_id": asset.id,
+                    "slot_id": active_slot.slot_id,
+                    "after_block_id": placement.insert_after_block_id,
+                    "paragraph_index": placement.paragraph_index,
+                },
+            )
         await self.events.publish(
             run_id=run.id,
             event="asset.all_completed",
-            data={"asset_count": len(results)},
+            data={
+                "asset_count": len(results),
+                "skipped_count": len(asset_plan.slots) - len(results),
+            },
         )
         await self._log_agent_completed(run, "asset_generation_agent", f"{len(results)} 个素材")
-        return results
+        return results, placements
 
     async def _create_version(
         self,
@@ -574,6 +736,7 @@ class ArticleCreationRunner:
         outline: list[dict[str, Any]],
         content_markdown: str,
         asset_results: list[dict[str, Any]],
+        content_json: dict[str, Any] | None = None,
     ) -> ArticleVersion:
         result = await self.session.execute(
             select(func.count(ArticleVersion.id)).where(ArticleVersion.article_id == article.id)
@@ -585,7 +748,8 @@ class ArticleCreationRunner:
             version_no=version_no,
             title=title,
             outline_json=outline,
-            content_json={
+            content_json=content_json
+            or {
                 "type": "markdown",
                 "assets": asset_results,
                 "markdown": content_markdown,
@@ -715,6 +879,10 @@ def _fallback_with_schema_error(
     }
 
 
+def _semantic_blocks_json(blocks: list[MarkdownSemanticBlock]) -> str:
+    return json.dumps([block.model_dump() for block in blocks], ensure_ascii=False)
+
+
 def _outline_result_from_run(run: ArticleRun) -> OutlineResult:
     state_json = run.state_json or {}
     outline_result = state_json.get("outline_result")
@@ -780,10 +948,119 @@ def _preferred_asset_provider(run: ArticleRun) -> str:
     visual_preference = run.input_json.get("visual_preference")
     if not isinstance(visual_preference, list):
         return "svg"
-    for provider in ("pexels", "svg", "mermaid", "iconify"):
+    for provider in ("pexels", "nano_banana", "svg", "mermaid", "iconify"):
         if provider in visual_preference:
             return provider
     return "svg"
+
+
+def _first_visual_block(blocks: list[MarkdownSemanticBlock]) -> MarkdownSemanticBlock:
+    for block in blocks:
+        if block.block_type == "paragraph" and block.paragraph_index is not None:
+            return block
+    if not blocks:
+        raise AppError(
+            status_code=500,
+            code="body_semantic_blocks_missing",
+            detail="正文语义段落解析失败，无法规划配图。",
+        )
+    return blocks[0]
+
+
+def _fallback_visual_slot(
+    *,
+    slot_id: str,
+    block: MarkdownSemanticBlock,
+    selected_title: str,
+    preferred_provider: str,
+) -> VisualSlotPlan:
+    query = _search_query_for_block(selected_title=selected_title, block=block)
+    provider_preference = [preferred_provider]
+    if "svg" not in provider_preference:
+        provider_preference.append("svg")
+    return VisualSlotPlan(
+        slot_id=slot_id,
+        section_id=block.section_id,
+        target_block_id=block.block_id,
+        paragraph_index=block.paragraph_index or 1,
+        anchor_hash=block.anchor_hash,
+        paragraph_excerpt=block.excerpt,
+        visual_intent=f"围绕段落内容配图：{block.excerpt}",
+        visual_type="real_photo" if preferred_provider == "pexels" else "concept_svg",
+        placement_kind="inline",
+        insertion_rule="after_paragraph",
+        search_queries=[query],
+        generation_prompt=f"{block.excerpt}，适合作为中文长文正文配图，横向构图",
+        negative_prompt="unrelated beach, generic stock photo, watermark, text logo",
+        alt_text=_alt_text_for_block(block),
+        caption=_caption_for_block(block),
+        provider_preference=provider_preference,
+        aspect_ratio="16:9",
+        must_include=_must_include_for_block(block),
+        must_avoid=["beach", "sunset", "unrelated"],
+        match_threshold=70,
+        priority=1,
+    )
+
+
+def _normalize_visual_asset_plan(plan: VisualAssetPlan) -> VisualAssetPlan:
+    return plan.model_copy(
+        update={"slots": [_normalize_visual_slot(slot) for slot in plan.slots]}
+    )
+
+
+def _normalize_visual_slot(slot: VisualSlotPlan) -> VisualSlotPlan:
+    provider_preference: list[str] = []
+    for provider in slot.provider_preference:
+        normalized = provider.strip().lower()
+        if normalized and normalized not in provider_preference:
+            provider_preference.append(normalized)
+    if not provider_preference:
+        provider_preference.append("svg")
+    if "svg" not in provider_preference:
+        provider_preference.append("svg")
+    return slot.model_copy(update={"provider_preference": provider_preference})
+
+
+def _search_query_for_block(*, selected_title: str, block: MarkdownSemanticBlock) -> str:
+    text = f"{selected_title} {block.section_title} {block.excerpt}"
+    if "深圳湾" in text or "海滨" in text:
+        return "Shenzhen Bay Park coastline promenade"
+    if "平安" in text or "金融中心" in text:
+        return "Shenzhen Ping An Finance Center skyline night"
+    if "深圳" in text or "腾讯" in text or "滨海" in text or "科技" in text or "建筑" in text:
+        return "Shenzhen technology architecture skyline modern office building"
+    if "流程" in text or "步骤" in text or "闭环" in text:
+        return "workflow diagram productivity loop knowledge management"
+    if "AI" in text or "知识管理" in text:
+        return "AI knowledge management workspace notes laptop"
+    return selected_title
+
+
+def _alt_text_for_block(block: MarkdownSemanticBlock) -> str:
+    text = f"{block.section_title} {block.excerpt}"
+    if "深圳" in text or "腾讯" in text or "建筑" in text:
+        return "深圳现代科技建筑外观"
+    if "深圳湾" in text or "海滨" in text:
+        return "深圳湾公园海滨栈道"
+    if "流程" in text or "闭环" in text:
+        return "知识管理流程闭环示意图"
+    return f"{block.section_title}相关配图"
+
+
+def _caption_for_block(block: MarkdownSemanticBlock) -> str:
+    return f"这张图对应本段关于“{block.excerpt[:48]}”的表达，帮助读者把文字描述转化为具体画面。"
+
+
+def _must_include_for_block(block: MarkdownSemanticBlock) -> list[str]:
+    text = f"{block.section_title} {block.excerpt}"
+    if "深圳" in text or "腾讯" in text or "建筑" in text:
+        return ["Shenzhen", "building", "technology"]
+    if "深圳湾" in text or "海滨" in text:
+        return ["Shenzhen", "park", "coastline"]
+    if "AI" in text or "知识管理" in text:
+        return ["AI", "knowledge", "workspace"]
+    return []
 
 
 def _agent_index(agent_name: str) -> int:

@@ -28,10 +28,10 @@
   - 生成完成后创建 `ArticleVersion`。
   - 更新 `Article.title`、`Article.status`、`Article.current_version_id`。
   - 更新 `ArticleRun.status` 和完成时间。
-- 实现素材占位落库：
+- 实现素材生成与落库：
   - 生成 `Asset` 记录。
-  - 最终 Markdown 中追加图片引用。
-  - 当前未配置真实对象存储时使用本地占位 URL。
+  - 最终 Markdown 根据正文段落锚点插入图片引用，不再统一追加到文章顶部或尾部。
+  - 当前未配置真实对象存储时使用本地 `/generated-assets` 静态目录保存 Pexels 下载图或 SVG fallback。
   - 配图槽位会写入 `asset.candidates.created`、`asset.completed` 和 `asset.all_completed` 事件。
 - 实现 arq worker 任务：
   - 新增 `generate_article_run`。
@@ -149,10 +149,31 @@
   - 已用隔离 SQLite、`ARTICLE_GENERATION_DISPATCH_MODE=local` 和无 `PEXELS_API_KEY` 的本地浏览器流程验证 SVG fallback：自动创作完成后进入编辑器，页面出现 2 个 `/generated-assets/...svg` 图片预览、素材面板 1 张缩略图，浏览器 console error 为空。
   - 配置真实 `PEXELS_API_KEY` 后补充浏览器验证，发现本地确定性配图计划 fallback 仍固定使用 `svg`，导致未触发 Pexels；已修复为优先尊重 `visual_preference` 中的 `pexels`，并补充回归断言。
   - 真实 Pexels 浏览器复测通过：自动创作完成后 `asset.plan.created`、`asset.slot.started`、`asset.candidates.created` 和 `asset.completed` 均显示 provider 为 `pexels`，数据库 `assets.provider=pexels`、`asset_type=image`、`persistence_status=local_downloaded`，本地生成 `/generated-assets/{run_id}/asset_slot_1.jpg`，编辑器正文预览和素材面板缩略图均可见。
+- 2026-05-20 配图语义匹配与正文内编排补充：
+  - 新增正文 Markdown 语义解析，正文生成后会生成 `body_semantic_blocks`，每个段落包含 `section_id`、`paragraph_index`、`target_block_id` 和 `anchor_hash`。
+  - 配图规划升级为 `VisualAssetPlan` / `VisualSlotPlan`，配图槽位必须绑定具体正文段落，不再只依赖标题和大纲。
+  - 工作流会对模型返回的配图槽做 provider 归一化：即使模型只返回 `pexels`，也会自动追加 `svg` 系统兜底，避免图库候选低匹配时整篇文章无图。
+  - Pexels provider 从“搜索后取第一张”升级为候选池模式，默认每个 query 请求 12 张候选，再由 `AssetSelector` 根据段落语义、质量、位置适配和来源信息评分。
+  - 新增 `ArticleComposer`，根据段落锚点把最终素材插入对应段落之后；废弃最终 Markdown 统一追加 `## 配图建议` 的旧路径。
+  - `assets.metadata_json` 现在保存 `target_block_id`、`paragraph_index`、`anchor_hash`、`visual_intent`、`search_queries`、`match_score` 和 `selected_reason`，便于前端展示和后续排查。
+  - 新增 `asset.semantic_blocks.created`、`asset.candidates.scored`、`asset.slot.skipped`、`asset.placement.completed` 事件，前端可追踪语义段落解析、候选评分和正文插入位置。
+  - `GET /api/articles/{article_id}/assets` 响应新增 `section_id`、`target_block_id`、`paragraph_index`、`placement_kind`、`match_score` 和 `selected_reason` 顶层字段。
+  - 新增后端测试覆盖 Markdown 段落锚点、正文内插入、provider 兜底归一化、Pexels 候选池评分、workflow 真实内联配图和素材接口位置字段。
+  - 浏览器验证使用隔离 SQLite 后端、`ARTICLE_GENERATION_DISPATCH_MODE=local`、真实创建任务 `run_1c764dd48f414c9bbe3114039d41c3f5`：Pexels 候选评分不足时自动 fallback 到 SVG，生成 3 张与段落语义相关的图片，全部写入 `assets` 并通过 `ArticleComposer` 插入对应段落之后。
+  - 验证截图保存在 `output/browser-qa/article-visual-orchestration/`，覆盖腾讯滨海大厦、深圳湾公园和平安金融中心三处正文内联图片。
+- 2026-05-20 真实图库配图修复补充：
+  - 修复 Pexels 候选采集只使用前两个 query，导致更准确的简化查询无法触发的问题；现在会合并原始 query、去噪后的照片 query、中文关键词翻译 query 和 `must_include` 英文 query。
+  - 修复中文段落和 Pexels 英文/中文 alt 的语义打分过低问题，`AssetSelector` 现在支持中文 n-gram、真实图片宽松通过阈值和 query 轻量加权。
+  - 增加从段落、配图意图、生成提示、alt 和 caption 推断关键实体的校验逻辑；例如段落要求“老虎/狮子”时，纯斗兽场建筑图即使 query 命中也不能直接通过。
+  - 增加动物真实照片的装饰物过滤；候选标题或 alt 命中 `pendant`、`figurine`、`statue`、`wood`、`toy` 等物件词时会显著降分，避免把吊坠、木雕、玩具当成真实动物照片。
+  - 修复单个 Pexels 图片下载失败会让整篇创作失败或直接退回 SVG 的问题；现在按候选评分顺序尝试下一个真实图片，全部真实图片失败才 SVG fallback，并写入 `asset.persistence.retried` 事件。
+  - 新增后端回归测试覆盖扩展 query 采集、中文语义重叠、关键实体缺失拒绝和真实图片下载失败后的候选重试。
+  - 浏览器验证使用隔离 SQLite 后端、真实 `PEXELS_API_KEY`、`ARTICLE_GENERATION_DISPATCH_MODE=local`、任务 `run_efa434853f6e43ee8966787232675ea7`：生成 3 张 Pexels JPG，`assets.provider=pexels`、`asset_type=image`、`storage_url` 均为 `.jpg`，`svg` 数量为 0，浏览器 console error 为 0。
+  - 验证截图保存在 `output/browser-qa/pexels-real-image-fix-v2/`，包括 `editor-real-animal-1.png`、`editor-real-animal-2.png`、`editor-real-animal-3.png`，覆盖图 1、图 2、图 3 的正文内联位置和素材面板落库状态。
 
 ## 已知限制
 
-- 当前已接入 Pexels 下载到本地静态目录和 SVG fallback；尚未接入对象存储上传、图片压缩、素材清理任务和 Nano Banana/Gemini 生图。
+- 当前已接入 Pexels 候选池下载到本地静态目录、语义评分、关键实体校验、正文内联插入和 SVG fallback；尚未接入对象存储上传、图片压缩、素材清理任务和 Nano Banana/Gemini 生图。
 - 当前结构化智能体已支持 schema 语义重试；正文流式输出仍主要依赖模型直接生成 Markdown，尚未做正文级语义重写。
 - SSE 实时模式当前基于数据库轮询，尚未升级为 Redis Stream 阻塞订阅。
 - worker 重启后的 checkpoint 恢复尚未实现，异常时任务会进入 `failed`。
@@ -160,7 +181,7 @@
 
 ## 下一步建议
 
-- 配置真实 `PEXELS_API_KEY` 后执行浏览器端到端验证，确认真实图库图片可下载、落库和预览。
+- 持续优化 Pexels 语义评分策略，引入更强的多模态或大模型复核，让更多高质量真实图库图片通过阈值，同时继续保留 SVG 或生图兜底。
 - 接入对象存储 provider、图片压缩和过期素材清理，把本地静态目录升级为生产可用持久化链路。
 - 增加任务失败后的“重新生成”或“从失败阶段重试”接口。
 - 将 SSE 实时通道从 DB polling 升级为 Redis Stream。

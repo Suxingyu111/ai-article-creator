@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -63,3 +65,107 @@ class AssetSlot(BaseModel):
 
 class AssetPlan(BaseModel):
     slots: list[AssetSlot]
+
+
+class MarkdownSemanticBlock(BaseModel):
+    block_id: str
+    section_id: str
+    section_title: str
+    block_type: Literal["heading", "paragraph", "list", "blockquote", "code", "image"]
+    paragraph_index: int | None = None
+    text: str
+    excerpt: str
+    anchor_hash: str
+    start_offset: int
+    end_offset: int
+    word_count: int
+
+
+class VisualSlotPlan(BaseModel):
+    slot_id: str
+    section_id: str
+    target_block_id: str
+    paragraph_index: int
+    anchor_hash: str
+    paragraph_excerpt: str
+    visual_intent: str
+    visual_type: Literal[
+        "real_photo",
+        "generated_image",
+        "diagram",
+        "icon",
+        "chart",
+        "concept_svg",
+    ]
+    placement_kind: Literal["hero", "inline", "section_end"]
+    insertion_rule: Literal["after_paragraph", "after_heading", "after_list", "section_end"]
+    search_queries: list[str] = Field(min_length=1)
+    generation_prompt: str
+    negative_prompt: str | None = None
+    alt_text: str
+    caption: str
+    provider_preference: list[str] = Field(min_length=1)
+    aspect_ratio: str = "16:9"
+    must_include: list[str] = Field(default_factory=list)
+    must_avoid: list[str] = Field(default_factory=list)
+    match_threshold: int = Field(default=75, ge=0, le=100)
+    priority: int
+
+
+class VisualAssetPlan(BaseModel):
+    slots: list[VisualSlotPlan]
+
+
+class AssetCandidate(BaseModel):
+    candidate_id: str
+    slot_id: str
+    provider: str
+    asset_type: str
+    preview_url: str | None = None
+    source_url: str | None = None
+    source_title: str | None = None
+    source_alt: str | None = None
+    author_name: str | None = None
+    author_url: str | None = None
+    width: int | None = None
+    height: int | None = None
+    avg_color: str | None = None
+    raw_metadata: dict = Field(default_factory=dict)
+
+
+class AssetMatchAssessment(BaseModel):
+    candidate_id: str
+    slot_id: str
+    semantic_score: int = Field(ge=0, le=100)
+    visual_quality_score: int = Field(ge=0, le=100)
+    placement_fit_score: int = Field(ge=0, le=100)
+    source_reliability_score: int = Field(ge=0, le=100)
+    duplication_penalty: int = Field(default=0, ge=0, le=100)
+    final_score: int = Field(ge=0, le=100)
+    passed: bool
+    selected_reason: str | None = None
+    rejected_reason: str | None = None
+
+
+class SelectedAssetCandidate(BaseModel):
+    candidate: AssetCandidate
+    assessment: AssetMatchAssessment
+
+
+class AssetPlacementResult(BaseModel):
+    slot_id: str
+    asset_id: str
+    section_id: str
+    target_block_id: str
+    paragraph_index: int
+    anchor_hash: str
+    insert_after_block_id: str
+    markdown: str
+    placement_reason: str
+    match_score: int = Field(ge=0, le=100)
+
+
+class ComposedArticle(BaseModel):
+    content_markdown: str
+    content_json: dict
+    warnings: list[str] = Field(default_factory=list)

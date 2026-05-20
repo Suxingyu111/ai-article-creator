@@ -184,6 +184,7 @@ def serialize_version(version: ArticleVersion) -> ArticleVersionRead:
 
 
 def serialize_asset(asset: Asset) -> ArticleAssetRead:
+    metadata = asset.metadata_json or {}
     return ArticleAssetRead(
         id=asset.id,
         article_id=asset.article_id,
@@ -194,6 +195,20 @@ def serialize_asset(asset: Asset) -> ArticleAssetRead:
         prompt=asset.prompt,
         source_url=asset.source_url,
         storage_url=asset.storage_url,
-        metadata=asset.metadata_json,
+        section_id=_string_or_none(metadata.get("section_id")),
+        target_block_id=_string_or_none(metadata.get("target_block_id")),
+        paragraph_index=_int_or_none(metadata.get("paragraph_index")),
+        placement_kind=_string_or_none(metadata.get("placement_kind")),
+        match_score=_int_or_none(metadata.get("match_score")),
+        selected_reason=_string_or_none(metadata.get("selected_reason")),
+        metadata=metadata,
         created_at=asset.created_at,
     )
+
+
+def _string_or_none(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _int_or_none(value: object) -> int | None:
+    return value if isinstance(value, int) else None

@@ -111,6 +111,12 @@ async def test_article_assets_endpoint_returns_current_users_assets():
                     storage_url="/generated-assets/run_123/asset_slot_1.svg",
                     metadata_json={
                         "slot_id": "asset_slot_1",
+                        "section_id": "section_1",
+                        "target_block_id": "section_1_p1",
+                        "paragraph_index": 1,
+                        "placement_kind": "inline",
+                        "match_score": 86,
+                        "selected_reason": "候选素材与段落意图匹配。",
                         "alt_text": "AI 帮助知识管理形成行动闭环",
                         "caption": "AI 让知识管理从信息堆积转向行动闭环。",
                     },
@@ -124,5 +130,10 @@ async def test_article_assets_endpoint_returns_current_users_assets():
     payload = assets_response.json()
     assert payload[0]["provider"] == "svg"
     assert payload[0]["storage_url"] == "/generated-assets/run_123/asset_slot_1.svg"
+    assert payload[0]["section_id"] == "section_1"
+    assert payload[0]["target_block_id"] == "section_1_p1"
+    assert payload[0]["paragraph_index"] == 1
+    assert payload[0]["match_score"] == 86
+    assert payload[0]["selected_reason"] == "候选素材与段落意图匹配。"
     assert payload[0]["metadata"]["slot_id"] == "asset_slot_1"
     await engine.dispose()

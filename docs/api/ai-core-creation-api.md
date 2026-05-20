@@ -240,11 +240,16 @@ const source = new EventSource(`/api/articles/runs/${runId}/events?follow=true`,
 | `body.delta` | 正文流式片段。 |
 | `body.section.completed` | 正文章节生成完成。 |
 | `body.completed` | 正文全部生成完成。 |
+| `asset.semantic_blocks.created` | 正文语义段落锚点已解析完成，包含 `block_count` 和 `section_count`。 |
 | `asset.plan.created` | 配图计划已生成。 |
-| `asset.slot.started` | 某个配图槽开始处理。 |
+| `asset.slot.started` | 某个配图槽开始处理，包含 `slot_id`、`section_id`、`target_block_id` 和 `provider`。 |
 | `asset.candidates.created` | 某个配图槽候选素材已生成，包含 `provider`、`requested_provider` 和 `count`。 |
-| `asset.completed` | 某个素材已生成或持久化，包含 `provider`、`asset_type`、`storage_url`、`alt_text` 和 `caption`。 |
-| `asset.all_completed` | 所有素材处理完成。 |
+| `asset.candidates.scored` | 某个配图槽候选素材已完成匹配评分，包含 `best_score`、`passed` 和 `candidate_id`。 |
+| `asset.slot.skipped` | 某个配图槽因低匹配、无候选或 provider 失败被跳过。 |
+| `asset.persistence.retried` | 真实图库候选下载失败后，系统已按评分顺序尝试下一个候选，包含 `slot_id`、最终 `selected_candidate_id` 和 `error_count`。 |
+| `asset.completed` | 某个素材已生成或持久化，包含 `provider`、`asset_type`、`storage_url`、`alt_text`、`caption`、`target_block_id` 和 `match_score`。 |
+| `asset.placement.completed` | 某个素材已根据正文锚点插入目标段落之后。 |
+| `asset.all_completed` | 所有素材处理完成，包含 `asset_count` 和 `skipped_count`。 |
 | `article.version.created` | 文章版本已创建。 |
 | `run.completed` | 创作任务完成。 |
 | `run.failed` | 创作任务失败。 |
@@ -358,10 +363,13 @@ interface ArticleListItem {
 
 返回文章关联素材列表，按创建时间倒序排列。素材查询必须同时校验 `article_id` 归属和素材 `user_id`，不能通过素材记录访问其他用户资源。
 
+素材响应现在会返回正文内联位置信息。前端应优先使用 `section_id`、`target_block_id`、`paragraph_index`、`match_score` 和 `selected_reason` 展示图片所属段落和匹配证据；完整调试信息仍保存在 `metadata` 中。
+
 `storage_url` 当前有两种来源：
 
 - 配置 `PEXELS_API_KEY` 且配图槽选择 `pexels` 时，后端会调用 Pexels Search API，下载选中的图片到 `GENERATED_ASSETS_DIR`，并返回 `/generated-assets/{run_id}/{slot_id}.jpg` 这类本地静态 URL。
-- 未配置 Pexels、Pexels 无结果或下载失败时，后端会生成安全 SVG 概念图文件，并返回 `/generated-assets/{run_id}/{slot_id}.svg`。
+- 未配置 Pexels、Pexels 无结果或候选语义评分低于槽位阈值时，后端会生成安全 SVG 概念图文件，并返回 `/generated-assets/{run_id}/{slot_id}.svg`。即使模型只返回 `pexels`，工作流也会自动追加 `svg` 作为系统级兜底，避免文章无图。
+- 如果某个 Pexels 候选图片下载失败，后端不会立即退回 SVG，而是按 `AssetSelector` 的评分顺序尝试下一个真实图片候选；只有全部真实候选持久化失败时，才使用 SVG 兜底。发生候选下载重试时会写入 `asset.persistence.retried` 事件，素材 `metadata.persistence_fallback_errors` 会保留失败候选和错误类型。
 
 前端本地开发需要代理 `/generated-assets` 到后端；生产环境需要保证该路径由 API 服务或同域静态服务托管。
 
@@ -379,10 +387,24 @@ interface ArticleListItem {
     "prompt": "knowledge management loop",
     "source_url": "https://www.pexels.com/photo/example-42/",
     "storage_url": "/generated-assets/run_123/asset_slot_1.jpg",
+    "section_id": "section_1",
+    "target_block_id": "section_1_p1",
+    "paragraph_index": 1,
+    "placement_kind": "inline",
+    "match_score": 86,
+    "selected_reason": "候选素材与段落意图匹配，综合评分 86。",
     "metadata": {
       "slot_id": "asset_slot_1",
+      "section_id": "section_1",
+      "target_block_id": "section_1_p1",
+      "paragraph_index": 1,
+      "anchor_hash": "a8f2c91e",
+      "visual_intent": "围绕段落内容配图",
+      "search_queries": ["AI knowledge management workspace notes laptop"],
       "alt_text": "AI 帮助知识管理形成行动闭环",
       "caption": "AI 让知识管理从信息堆积转向行动闭环。",
+      "match_score": 86,
+      "selected_reason": "候选素材与段落意图匹配，综合评分 86。",
       "persistence_status": "local_downloaded",
       "photographer": "Pexels Photographer",
       "photographer_url": "https://www.pexels.com/@photographer"
@@ -405,6 +427,12 @@ interface ArticleAsset {
   prompt: string | null;
   source_url: string | null;
   storage_url: string | null;
+  section_id?: string | null;
+  target_block_id?: string | null;
+  paragraph_index?: number | null;
+  placement_kind?: string | null;
+  match_score?: number | null;
+  selected_reason?: string | null;
   metadata: Record<string, unknown>;
   created_at: string;
 }

@@ -35,7 +35,7 @@
   - `StatusPill`
 - Vite 开发服务器默认监听 `5173`，并将 `/api` 和 `/generated-assets` 代理到 `http://127.0.0.1:8000`。
 - 增加 `frontend/.env.example`，支持通过 `VITE_API_BASE_URL` 指定后端 API 地址。
-- 编辑器页面会从最终 Markdown 中提取 `/generated-assets` 图片并展示真实预览，素材策略面板会展示已落库素材缩略图。
+- 编辑器页面会按最终 Markdown 的正文顺序内联渲染 `/generated-assets` 图片，不再把图片集中放到正文顶部；素材策略面板会展示已落库素材缩略图、所属章节段落、匹配分和选择理由。
 
 ## 当前业务约束
 
@@ -45,7 +45,7 @@
 - 文章库仍为前端样例数据，等待后端文章列表接口接入。
 - 创作工作台已预留真实 `runId` 加载和 SSE 连接；当未传入 `runId` 或后端不可用时，会展示样例工作台数据。
 - 标题确认和大纲确认已经接入后端初始化 API，但真实 LangGraph resume 尚未由后端实现。
-- 编辑器当前完成 Tiptap 骨架、基础排版和生成配图预览；尚未接入文章版本保存、局部重写、手动素材插入、Markdown/HTML 导出。
+- 编辑器当前完成 Tiptap 骨架、基础排版、生成配图正文内联展示和素材匹配证据展示；尚未接入文章版本保存、局部重写、手动素材插入、Markdown/HTML 导出。
 - Tiptap、Iconify 等依赖仍有独立分包体积，后续接入更多编辑器能力时建议继续拆分编辑器和后台模块。
 
 ## 涉及模块
@@ -73,6 +73,16 @@
 - 2026-05-20 本地浏览器补充验证：
   - 结果：通过。
   - 覆盖：无 `PEXELS_API_KEY` 时自动创作生成 SVG fallback，编辑器展示正文图片预览，素材面板展示缩略图，浏览器 console error 为空。
+- 2026-05-20 配图正文内联展示补充验证：
+  - 结果：通过。
+  - 覆盖：编辑器按 Markdown 真实位置渲染图片，图片位于目标段落之后；素材面板展示 `section_id`、段落序号、匹配分和选择理由。
+  - 浏览器验证使用隔离 SQLite 后端、`ARTICLE_GENERATION_DISPATCH_MODE=local`、真实创建任务 `run_1c764dd48f414c9bbe3114039d41c3f5`，生成 3 张正文内联配图，分别插入腾讯滨海大厦、深圳湾公园和平安金融中心对应段落之后。
+  - 截图：`output/browser-qa/article-visual-orchestration/editor-inline-figure-tencent.png`、`output/browser-qa/article-visual-orchestration/editor-inline-figure-shenzhenbay.png`、`output/browser-qa/article-visual-orchestration/editor-inline-figure-pingan.png`。
+- 2026-05-20 真实 Pexels 图片浏览器补充验证：
+  - 结果：通过。
+  - 覆盖：真实登录用户创建“老虎和狮子谁更强”文章，编辑器正文按段落内联渲染 3 张 Pexels JPG，素材策略面板显示 `pexels / 已落库`、段落位置和匹配分。
+  - 浏览器验证使用隔离 SQLite 后端、真实 `PEXELS_API_KEY`、`ARTICLE_GENERATION_DISPATCH_MODE=local`，任务 `run_efa434853f6e43ee8966787232675ea7` 生成 3 个 `pexels` 图片素材，`svg` 数量为 0，浏览器 console error 为 0。
+  - 截图：`output/browser-qa/pexels-real-image-fix-v2/editor-real-animal-1.png`、`output/browser-qa/pexels-real-image-fix-v2/editor-real-animal-2.png`、`output/browser-qa/pexels-real-image-fix-v2/editor-real-animal-3.png`。
 - 浏览器路由验收
   - 结果：通过。
   - 覆盖：真实浏览器打开登录页、普通用户登录/注册、创建文章创作任务、工作台读取真实 run、SSE 显示 `run.created`、账户资料保存、管理员注册、管理员后台用户列表、禁用普通用户、配额补偿、控制台 error 检查。

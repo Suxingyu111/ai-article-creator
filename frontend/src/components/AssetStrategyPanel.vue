@@ -29,12 +29,57 @@ function assetMeta(asset: Record<string, unknown>) {
   return `${provider} / ${status}`
 }
 
+function assetMetadata(asset: Record<string, unknown>) {
+  return isRecord(asset.metadata) ? asset.metadata : {}
+}
+
+function assetPlacement(asset: Record<string, unknown>) {
+  const metadata = assetMetadata(asset)
+  const sectionId =
+    typeof asset.section_id === 'string'
+      ? asset.section_id
+      : typeof metadata.section_id === 'string'
+        ? metadata.section_id
+        : '未定位章节'
+  const paragraphIndex =
+    typeof asset.paragraph_index === 'number'
+      ? asset.paragraph_index
+      : typeof metadata.paragraph_index === 'number'
+        ? metadata.paragraph_index
+        : null
+  return paragraphIndex ? `${sectionId} · 第 ${paragraphIndex} 段` : sectionId
+}
+
+function assetMatch(asset: Record<string, unknown>) {
+  const metadata = assetMetadata(asset)
+  const score =
+    typeof asset.match_score === 'number'
+      ? asset.match_score
+      : typeof metadata.match_score === 'number'
+        ? metadata.match_score
+        : null
+  return score ? `匹配 ${score}` : '待评分'
+}
+
+function assetReason(asset: Record<string, unknown>) {
+  const metadata = assetMetadata(asset)
+  if (typeof asset.selected_reason === 'string') return asset.selected_reason
+  if (typeof metadata.selected_reason === 'string') return metadata.selected_reason
+  if (typeof metadata.paragraph_excerpt === 'string') return metadata.paragraph_excerpt
+  if (typeof metadata.visual_intent === 'string') return metadata.visual_intent
+  return ''
+}
+
 function assetImageUrl(asset: Record<string, unknown>) {
   const storageUrl = asset.storage_url
   if (typeof storageUrl !== 'string') return null
   if (storageUrl.startsWith('/generated-assets/')) return storageUrl
   if (storageUrl.startsWith('https://images.pexels.com/')) return storageUrl
   return null
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 </script>
 
@@ -64,6 +109,9 @@ function assetImageUrl(asset: Record<string, unknown>) {
         <div>
           <strong>{{ assetLabel(asset) }}</strong>
           <small>{{ assetMeta(asset) }}</small>
+          <small class="asset-placement">{{ assetPlacement(asset) }}</small>
+          <small class="asset-match">{{ assetMatch(asset) }}</small>
+          <p v-if="assetReason(asset)" class="asset-reason">{{ assetReason(asset) }}</p>
         </div>
       </div>
     </div>

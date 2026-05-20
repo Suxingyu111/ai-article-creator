@@ -71,5 +71,11 @@ class ArticleAssetRead(BaseModel):
     prompt: str | None
     source_url: str | None
     storage_url: str | None
+    section_id: str | None = None
+    target_block_id: str | None = None
+    paragraph_index: int | None = None
+    placement_kind: str | None = None
+    match_score: int | None = None
+    selected_reason: str | None = None
     metadata: dict[str, Any]
     created_at: datetime
