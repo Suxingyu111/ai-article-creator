@@ -24,6 +24,7 @@ from app.models.assets import Asset
 from app.models.base import utc_now
 from app.models.enums import ArticleStatus, ArticleVersionStatus, RunStatus
 from app.models.observability import AgentExecutionLog
+from app.services.asset_generation import AssetGenerator
 from app.services.run_events import RunEventPublisher
 
 TERMINAL_STATUSES = {
@@ -47,6 +48,7 @@ class ArticleCreationRunner:
         self.settings = settings
         self.events = RunEventPublisher(session=session, auto_commit=True)
         self.ai = AIClient(settings=settings)
+        self.asset_generator = AssetGenerator(settings=settings)
 
     async def run(self, run_id: str) -> None:
         run = await self._get_run(run_id)
@@ -459,6 +461,7 @@ class ArticleCreationRunner:
     ) -> AssetPlan:
         await self._log_agent_start(run, "asset_analysis_agent")
         first_section = outline_result.outline[0]
+        preferred_provider = _preferred_asset_provider(run)
         fallback = {
             "slots": [
                 {
@@ -466,7 +469,7 @@ class ArticleCreationRunner:
                     "section_id": first_section.id,
                     "insert_after_heading": first_section.title,
                     "intent": "展示知识管理从混乱到清晰的变化",
-                    "provider": "svg",
+                    "provider": preferred_provider,
                     "query": selected_title,
                     "alt_text": "AI 帮助个人知识管理形成清晰行动闭环",
                     "caption": "AI 让知识管理从信息堆积转向行动闭环。",
@@ -508,29 +511,34 @@ class ArticleCreationRunner:
                 event="asset.slot.started",
                 data={"slot_id": slot.id, "provider": slot.provider},
             )
+            generated_asset = await self.asset_generator.generate(run_id=run.id, slot=slot)
             await self.events.publish(
                 run_id=run.id,
                 event="asset.candidates.created",
-                data={"slot_id": slot.id, "provider": slot.provider, "count": 1},
+                data={
+                    "slot_id": slot.id,
+                    "provider": generated_asset.provider,
+                    "requested_provider": slot.provider,
+                    "count": generated_asset.metadata.get("candidate_count", 1),
+                },
             )
-            storage_url = f"/generated-assets/{run.id}/{slot.id}.svg"
             asset = Asset(
                 id=new_prefixed_id("asset"),
                 user_id=run.user_id,
                 article_id=article.id,
                 run_id=run.id,
-                provider=slot.provider,
-                asset_type="svg",
+                provider=generated_asset.provider,
+                asset_type=generated_asset.asset_type,
                 title=slot.caption,
                 prompt=slot.query,
-                source_url=None,
-                storage_url=storage_url,
+                source_url=generated_asset.source_url,
+                storage_url=generated_asset.storage_url,
                 metadata_json={
+                    **generated_asset.metadata,
                     "slot_id": slot.id,
                     "section_id": slot.section_id,
                     "alt_text": slot.alt_text,
                     "caption": slot.caption,
-                    "persistence_status": "local_placeholder",
                 },
             )
             self.session.add(asset)
@@ -538,7 +546,9 @@ class ArticleCreationRunner:
             result = {
                 "slot_id": slot.id,
                 "asset_id": asset.id,
-                "storage_url": storage_url,
+                "provider": asset.provider,
+                "asset_type": asset.asset_type,
+                "storage_url": asset.storage_url,
                 "alt_text": slot.alt_text,
                 "caption": slot.caption,
             }
@@ -764,6 +774,16 @@ def _hitl_mode(run: ArticleRun) -> str:
     if run.input_json.get("hitl_mode") == "required":
         return "required"
     return "auto"
+
+
+def _preferred_asset_provider(run: ArticleRun) -> str:
+    visual_preference = run.input_json.get("visual_preference")
+    if not isinstance(visual_preference, list):
+        return "svg"
+    for provider in ("pexels", "svg", "mermaid", "iconify"):
+        if provider in visual_preference:
+            return provider
+    return "svg"
 
 
 def _agent_index(agent_name: str) -> int:

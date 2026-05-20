@@ -28,6 +28,14 @@ function assetMeta(asset: Record<string, unknown>) {
   const status = typeof asset.storage_url === 'string' ? '已落库' : '已规划'
   return `${provider} / ${status}`
 }
+
+function assetImageUrl(asset: Record<string, unknown>) {
+  const storageUrl = asset.storage_url
+  if (typeof storageUrl !== 'string') return null
+  if (storageUrl.startsWith('/generated-assets/')) return storageUrl
+  if (storageUrl.startsWith('https://images.pexels.com/')) return storageUrl
+  return null
+}
 </script>
 
 <template>
@@ -46,9 +54,17 @@ function assetMeta(asset: Record<string, unknown>) {
     </div>
 
     <div v-if="assetItems.length" class="asset-result-list">
-      <div v-for="asset in assetItems" :key="String(asset.asset_id ?? asset.id)" class="asset-result">
-        <strong>{{ assetLabel(asset) }}</strong>
-        <small>{{ assetMeta(asset) }}</small>
+      <div
+        v-for="asset in assetItems"
+        :key="String(asset.asset_id ?? asset.id)"
+        class="asset-result"
+        :class="{ 'has-preview': assetImageUrl(asset) }"
+      >
+        <img v-if="assetImageUrl(asset)" :src="assetImageUrl(asset) ?? ''" :alt="assetLabel(asset)" />
+        <div>
+          <strong>{{ assetLabel(asset) }}</strong>
+          <small>{{ assetMeta(asset) }}</small>
+        </div>
       </div>
     </div>
   </section>

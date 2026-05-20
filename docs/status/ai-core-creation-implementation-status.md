@@ -139,10 +139,20 @@
   - 前端创建页新增确认模式选择，工作台和编辑器素材面板接入真实素材结果。
   - 已回归 `backend/.venv/bin/ruff check backend/app backend/tests`、`backend/.venv/bin/python -m pytest`、`npm run test:unit` 和 `npm run build`。
   - 浏览器验证使用隔离 SQLite 后端、`ARTICLE_GENERATION_DISPATCH_MODE=local` 和 Vite 前端完成注册、自动模式创建任务、5 个 Agent 串行完成、文章库展示素材统计、进入编辑器读取 Markdown 与素材列表；截图保存在 `output/browser-qa/ai-core-auto-flow/`。
+- 2026-05-20 配图最小真实闭环补充：
+  - 新增 `AssetGenerator`，当配图槽 provider 为 `pexels` 且配置 `PEXELS_API_KEY` 时，会调用 Pexels Search API，选择首张候选图并下载到 `GENERATED_ASSETS_DIR`。
+  - 未配置 Pexels、Pexels 无结果或下载失败时，生成安全 SVG 概念图文件作为 fallback，不再只写入占位 URL。
+  - FastAPI 挂载 `GENERATED_ASSETS_URL_PATH` 静态目录，`Asset.storage_url` 返回 `/generated-assets/{run_id}/{slot_id}.{ext}`，编辑器和素材面板可直接预览真实文件。
+  - Vite 本地开发代理新增 `/generated-assets`，避免前端 dev server 下图片 URL 404。
+  - 新增后端测试覆盖 Pexels mock 搜索下载、SVG fallback 文件生成和创作 workflow 真实素材文件落盘。
+  - 已回归 `backend/.venv/bin/ruff check backend/app backend/tests`、`backend/.venv/bin/python -m pytest`、`npm run test:unit`、`npm run build`，并用 ASGI smoke 验证 `/generated-assets` 静态路径可返回 SVG 文件。
+  - 已用隔离 SQLite、`ARTICLE_GENERATION_DISPATCH_MODE=local` 和无 `PEXELS_API_KEY` 的本地浏览器流程验证 SVG fallback：自动创作完成后进入编辑器，页面出现 2 个 `/generated-assets/...svg` 图片预览、素材面板 1 张缩略图，浏览器 console error 为空。
+  - 配置真实 `PEXELS_API_KEY` 后补充浏览器验证，发现本地确定性配图计划 fallback 仍固定使用 `svg`，导致未触发 Pexels；已修复为优先尊重 `visual_preference` 中的 `pexels`，并补充回归断言。
+  - 真实 Pexels 浏览器复测通过：自动创作完成后 `asset.plan.created`、`asset.slot.started`、`asset.candidates.created` 和 `asset.completed` 均显示 provider 为 `pexels`，数据库 `assets.provider=pexels`、`asset_type=image`、`persistence_status=local_downloaded`，本地生成 `/generated-assets/{run_id}/asset_slot_1.jpg`，编辑器正文预览和素材面板缩略图均可见。
 
 ## 已知限制
 
-- 当前配图生成使用本地占位 URL，还没有接入真实图库下载、对象存储上传和图片压缩。
+- 当前已接入 Pexels 下载到本地静态目录和 SVG fallback；尚未接入对象存储上传、图片压缩、素材清理任务和 Nano Banana/Gemini 生图。
 - 当前结构化智能体已支持 schema 语义重试；正文流式输出仍主要依赖模型直接生成 Markdown，尚未做正文级语义重写。
 - SSE 实时模式当前基于数据库轮询，尚未升级为 Redis Stream 阻塞订阅。
 - worker 重启后的 checkpoint 恢复尚未实现，异常时任务会进入 `failed`。
@@ -150,7 +160,8 @@
 
 ## 下一步建议
 
-- 接入真实 Pexels 或对象存储 provider，把占位素材替换为真实图片持久化链路。
+- 配置真实 `PEXELS_API_KEY` 后执行浏览器端到端验证，确认真实图库图片可下载、落库和预览。
+- 接入对象存储 provider、图片压缩和过期素材清理，把本地静态目录升级为生产可用持久化链路。
 - 增加任务失败后的“重新生成”或“从失败阶段重试”接口。
 - 将 SSE 实时通道从 DB polling 升级为 Redis Stream。
 - 增加 `AgentExecutionLog` 的管理后台查看页面。

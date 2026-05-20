@@ -15,3 +15,4 @@ dist/
 output/
 .playwright-cli/
 test-results/
+generated-assets/

@@ -10,7 +10,13 @@ const props = defineProps<{
   markdown?: string | null
 }>()
 
+interface MarkdownImagePreview {
+  alt: string
+  src: string
+}
+
 const markdownContent = computed(() => props.markdown?.trim() ?? '')
+const imagePreviews = computed(() => extractMarkdownImages(markdownContent.value))
 
 const editor = useEditor({
   extensions: [
@@ -37,6 +43,26 @@ const editor = useEditor({
 onBeforeUnmount(() => {
   editor.value?.destroy()
 })
+
+function extractMarkdownImages(markdown: string): MarkdownImagePreview[] {
+  const images: MarkdownImagePreview[] = []
+  const imagePattern = /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g
+  let match: RegExpExecArray | null
+  while ((match = imagePattern.exec(markdown)) !== null) {
+    const src = match[2]
+    if (isPreviewableImageUrl(src)) {
+      images.push({
+        alt: match[1],
+        src,
+      })
+    }
+  }
+  return images
+}
+
+function isPreviewableImageUrl(value: string) {
+  return value.startsWith('/generated-assets/') || value.startsWith('https://images.pexels.com/')
+}
 </script>
 
 <template>
@@ -51,6 +77,12 @@ onBeforeUnmount(() => {
       <el-button size="small" type="primary" plain>局部重写</el-button>
     </div>
 
+    <div v-if="imagePreviews.length" class="article-image-previews">
+      <figure v-for="image in imagePreviews" :key="image.src" class="article-image-preview">
+        <img :src="image.src" :alt="image.alt" loading="lazy" />
+        <figcaption>{{ image.alt || '文章配图' }}</figcaption>
+      </figure>
+    </div>
     <pre v-if="markdownContent" class="markdown-preview">{{ markdownContent }}</pre>
     <EditorContent v-else :editor="editor" />
   </section>

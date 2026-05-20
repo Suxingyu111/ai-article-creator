@@ -242,8 +242,8 @@ const source = new EventSource(`/api/articles/runs/${runId}/events?follow=true`,
 | `body.completed` | 正文全部生成完成。 |
 | `asset.plan.created` | 配图计划已生成。 |
 | `asset.slot.started` | 某个配图槽开始处理。 |
-| `asset.candidates.created` | 某个配图槽候选素材已生成或完成本地占位候选。 |
-| `asset.completed` | 某个素材已生成或持久化。 |
+| `asset.candidates.created` | 某个配图槽候选素材已生成，包含 `provider`、`requested_provider` 和 `count`。 |
+| `asset.completed` | 某个素材已生成或持久化，包含 `provider`、`asset_type`、`storage_url`、`alt_text` 和 `caption`。 |
 | `asset.all_completed` | 所有素材处理完成。 |
 | `article.version.created` | 文章版本已创建。 |
 | `run.completed` | 创作任务完成。 |
@@ -358,6 +358,13 @@ interface ArticleListItem {
 
 返回文章关联素材列表，按创建时间倒序排列。素材查询必须同时校验 `article_id` 归属和素材 `user_id`，不能通过素材记录访问其他用户资源。
 
+`storage_url` 当前有两种来源：
+
+- 配置 `PEXELS_API_KEY` 且配图槽选择 `pexels` 时，后端会调用 Pexels Search API，下载选中的图片到 `GENERATED_ASSETS_DIR`，并返回 `/generated-assets/{run_id}/{slot_id}.jpg` 这类本地静态 URL。
+- 未配置 Pexels、Pexels 无结果或下载失败时，后端会生成安全 SVG 概念图文件，并返回 `/generated-assets/{run_id}/{slot_id}.svg`。
+
+前端本地开发需要代理 `/generated-assets` 到后端；生产环境需要保证该路径由 API 服务或同域静态服务托管。
+
 成功响应：
 
 ```json
@@ -366,16 +373,19 @@ interface ArticleListItem {
     "id": "asset_123",
     "article_id": "article_123",
     "run_id": "run_123",
-    "provider": "svg",
-    "asset_type": "svg",
+    "provider": "pexels",
+    "asset_type": "image",
     "title": "知识管理行动闭环",
     "prompt": "knowledge management loop",
-    "source_url": null,
-    "storage_url": "/generated-assets/run_123/asset_slot_1.svg",
+    "source_url": "https://www.pexels.com/photo/example-42/",
+    "storage_url": "/generated-assets/run_123/asset_slot_1.jpg",
     "metadata": {
       "slot_id": "asset_slot_1",
       "alt_text": "AI 帮助知识管理形成行动闭环",
-      "caption": "AI 让知识管理从信息堆积转向行动闭环。"
+      "caption": "AI 让知识管理从信息堆积转向行动闭环。",
+      "persistence_status": "local_downloaded",
+      "photographer": "Pexels Photographer",
+      "photographer_url": "https://www.pexels.com/@photographer"
     },
     "created_at": "2026-05-19T10:00:00Z"
   }
@@ -436,7 +446,7 @@ interface ArticleAsset {
 }
 ```
 
-## DeepSeek 配置
+## AI 与素材配置
 
 新增环境变量：
 
@@ -451,3 +461,8 @@ interface ArticleAsset {
 | `AI_TRANSPORT_MAX_RETRIES` | `1` | SDK 传输层重试次数。 |
 | `AI_SEMANTIC_MAX_RETRIES` | `2` | 结构化语义重试次数预留。 |
 | `ARTICLE_GENERATION_DISPATCH_MODE` | `disabled` | `local` 时由 API 进程后台执行；`arq` 时派发独立 worker。 |
+| `PEXELS_API_KEY` | `null` | Pexels API key。配置后 `pexels` 配图槽会搜索真实图库图片。 |
+| `PEXELS_API_BASE_URL` | `https://api.pexels.com` | Pexels API base URL，测试环境可替换为 mock 服务。 |
+| `GENERATED_ASSETS_DIR` | `generated-assets` | 后端保存下载图片和生成 SVG 的本地目录。相对路径按 API 进程工作目录解析。 |
+| `GENERATED_ASSETS_URL_PATH` | `/generated-assets` | 生成素材的公开访问路径，FastAPI 会挂载为静态文件服务。 |
+| `ASSET_DOWNLOAD_TIMEOUT_SECONDS` | `30` | Pexels 搜索和图片下载超时时间。 |

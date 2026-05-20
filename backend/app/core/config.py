@@ -53,6 +53,10 @@ class Settings(BaseSettings):
     )
     gemini_api_key: str | None = Field(default=None, validation_alias="GEMINI_API_KEY")
     pexels_api_key: str | None = Field(default=None, validation_alias="PEXELS_API_KEY")
+    pexels_api_base_url: str = Field(
+        default="https://api.pexels.com",
+        validation_alias="PEXELS_API_BASE_URL",
+    )
     giphy_api_key: str | None = Field(default=None, validation_alias="GIPHY_API_KEY")
     stripe_secret_key: str | None = Field(default=None, validation_alias="STRIPE_SECRET_KEY")
     stripe_webhook_secret: str | None = Field(
@@ -71,6 +75,18 @@ class Settings(BaseSettings):
     s3_secret_access_key: str | None = Field(default=None, validation_alias="S3_SECRET_ACCESS_KEY")
     s3_bucket: str | None = Field(default=None, validation_alias="S3_BUCKET")
     s3_public_base_url: str | None = Field(default=None, validation_alias="S3_PUBLIC_BASE_URL")
+    generated_assets_dir: str = Field(
+        default="generated-assets",
+        validation_alias="GENERATED_ASSETS_DIR",
+    )
+    generated_assets_url_path: str = Field(
+        default="/generated-assets",
+        validation_alias="GENERATED_ASSETS_URL_PATH",
+    )
+    asset_download_timeout_seconds: int = Field(
+        default=30,
+        validation_alias="ASSET_DOWNLOAD_TIMEOUT_SECONDS",
+    )
     enable_langsmith: bool = Field(default=False, validation_alias="ENABLE_LANGSMITH")
     langsmith_api_key: str | None = Field(default=None, validation_alias="LANGSMITH_API_KEY")
     session_cookie_name: str = Field(default="aiac_session", validation_alias="SESSION_COOKIE_NAME")

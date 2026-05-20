@@ -17,6 +17,10 @@ export default defineConfig(({ mode }) => {
           target: apiProxyTarget,
           changeOrigin: true,
         },
+        '/generated-assets': {
+          target: apiProxyTarget,
+          changeOrigin: true,
+        },
       },
     },
     test: {

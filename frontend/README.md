@@ -23,7 +23,7 @@ npm install
 npm run dev
 ```
 
-默认 Vite 开发服务器运行在 `http://localhost:5173`，并将 `/api` 代理到 `http://127.0.0.1:8000`。
+默认 Vite 开发服务器运行在 `http://localhost:5173`，并将 `/api` 和 `/generated-assets` 代理到 `http://127.0.0.1:8000`。
 
 如果后端运行在其他地址，可以创建 `.env.local`：
 

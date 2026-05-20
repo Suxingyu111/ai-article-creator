@@ -50,9 +50,10 @@ class _RepairableStructuredAI:
             "recommended_candidate_id": "title_1",
         }
 
-
 @pytest.mark.asyncio
-async def test_article_creation_runner_auto_mode_completes_article_without_hitl_pauses() -> None:
+async def test_article_creation_runner_auto_mode_completes_article_without_hitl_pauses(
+    tmp_path,
+) -> None:
     engine = create_async_engine(
         "sqlite+aiosqlite://",
         connect_args={"check_same_thread": False},
@@ -107,7 +108,12 @@ async def test_article_creation_runner_auto_mode_completes_article_without_hitl_
     async with testing_session() as session:
         runner = ArticleCreationRunner(
             session=session,
-            settings=Settings(environment="test", deepseek_api_key=None),
+            settings=Settings(
+                environment="test",
+                deepseek_api_key=None,
+                generated_assets_dir=str(tmp_path),
+                generated_assets_url_path="/generated-assets",
+            ),
         )
         await runner.run(run_id)
 
@@ -143,10 +149,12 @@ async def test_article_creation_runner_auto_mode_completes_article_without_hitl_
     assert versions[0].title == run.selected_title
     assert "AI 如何改变个人知识管理" in versions[0].content_markdown
     assert assets
+    assert (tmp_path / run_id / "asset_slot_1.svg").exists()
     assert "title_result" in run.state_json
     assert "outline_result" in run.state_json
     assert "body" in run.state_json
     assert "asset_results" in run.state_json
+    assert run.state_json["asset_plan"]["slots"][0]["provider"] == "pexels"
     assert "run.started" in event_names
     assert "title.candidates.created" in event_names
     assert "outline.created" in event_names

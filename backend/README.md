@@ -31,6 +31,21 @@ MySQL 8 默认认证插件通常为 `caching_sha2_password`，`asyncmy` 在该�
 `cryptography` 才能完成密码加密；该依赖已纳入后端运行依赖。拉取新代码后请重新执行
 `.venv/bin/python -m pip install -e ".[dev]"`。
 
+## 配图生成配置
+
+当前配图最小真实闭环支持 Pexels 搜索下载和本地 SVG fallback：
+
+```bash
+PEXELS_API_KEY=你的_Pexels_API_Key
+GENERATED_ASSETS_DIR=generated-assets
+GENERATED_ASSETS_URL_PATH=/generated-assets
+ASSET_DOWNLOAD_TIMEOUT_SECONDS=30
+```
+
+- 配置 `PEXELS_API_KEY` 后，`pexels` 配图槽会调用 Pexels Search API，下载首张候选图到 `GENERATED_ASSETS_DIR`，并写入 `Asset.storage_url`。
+- 不配置 `PEXELS_API_KEY`、Pexels 无结果或下载失败时，会生成安全 SVG 概念图文件，保证文章仍有可访问配图。
+- `GENERATED_ASSETS_DIR` 是 API 进程本地目录；生产环境如果有多实例部署，应继续接入 S3/COS 等对象存储，避免实例切换后素材丢失。
+
 ## 数据库迁移
 
 ```bash
