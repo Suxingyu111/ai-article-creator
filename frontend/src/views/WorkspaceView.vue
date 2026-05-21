@@ -12,6 +12,7 @@ import StatusPill from '../components/StatusPill.vue'
 import AppShell from '../layouts/AppShell.vue'
 import { useArticleRunsStore } from '../stores/articleRuns'
 import type { ArticleRunDetail, OutlineItem } from '../types/articleRuns'
+import type { VisualAssetPlanSlot } from '../types/articleRuns'
 
 const route = useRoute()
 const store = useArticleRunsStore()
@@ -26,15 +27,24 @@ const outlineDraft = reactive<{ outline: OutlineItem[]; feedback: string }>({
   feedback: '',
 })
 
+const assetPlanDraft = reactive({
+  feedback: '',
+  reviseInstruction: '',
+})
+
 const run = computed<ArticleRunDetail | null>(() => store.currentRun)
 const runId = computed(() => String(route.params.runId ?? ''))
 const titleOptions = computed(() => store.titleCandidates)
 const outlineItems = computed(() => outlineDraft.outline)
+const assetPlanSlots = computed(() => store.assetPlanSlots)
 const canConfirmTitle = computed(
   () => run.value?.status === 'waiting_title' && Boolean(titleDraft.selected.trim()),
 )
 const canConfirmOutline = computed(
   () => run.value?.status === 'waiting_outline' && outlineDraft.outline.length > 0,
+)
+const canConfirmAssetPlan = computed(
+  () => run.value?.status === 'waiting_asset_plan' && assetPlanSlots.value.length > 0,
 )
 const pageTitle = computed(() => run.value?.topic ?? '创作任务')
 const isHitlRequired = computed(() => run.value?.input.hitl_mode === 'required')
@@ -110,6 +120,60 @@ async function confirmOutline() {
     ElMessage.error(store.error ?? '大纲确认失败。')
   }
 }
+
+function updateSlotProviders(slot: VisualAssetPlanSlot, value: string | number) {
+  const providers = String(value)
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean) as VisualAssetPlanSlot['provider_preference']
+  slot.provider_preference = providers.length ? providers : ['svg']
+}
+
+function updateSlotQueries(slot: VisualAssetPlanSlot, value: string | number) {
+  const queries = String(value)
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean)
+  slot.search_queries = queries.length ? queries : [slot.visual_intent]
+}
+
+async function confirmAssetPlan() {
+  if (!runId.value || !canConfirmAssetPlan.value) return
+  try {
+    await store.resumeAssetPlan(runId.value, {
+      decision: 'approve',
+      slots: assetPlanSlots.value,
+      feedback: assetPlanDraft.feedback || null,
+    })
+    ElMessage.success('配图方案已确认，正在生成素材。')
+  } catch {
+    ElMessage.error(store.error ?? '配图方案确认失败。')
+  }
+}
+
+async function skipAssetPlan() {
+  if (!runId.value) return
+  try {
+    await store.resumeAssetPlan(runId.value, {
+      decision: 'skip',
+      slots: [],
+      feedback: '用户跳过配图。',
+    })
+    ElMessage.success('已跳过配图，正在保存文章。')
+  } catch {
+    ElMessage.error(store.error ?? '跳过配图失败。')
+  }
+}
+
+async function reviseAssetPlan() {
+  if (!runId.value || !assetPlanDraft.reviseInstruction.trim()) return
+  try {
+    const result = await store.reviseAssetPlan(runId.value, assetPlanDraft.reviseInstruction)
+    ElMessage.success(result.change_summary)
+  } catch {
+    ElMessage.error(store.error ?? 'AI 重拟配图方案失败。')
+  }
+}
 </script>
 
 <template>
@@ -178,6 +242,59 @@ async function confirmOutline() {
             <el-tag effect="plain">{{ store.streamingMarkdown.length }} 字符</el-tag>
           </div>
           <ArticleEditorPane :markdown="store.streamingMarkdown" />
+        </section>
+
+        <section v-if="run?.status === 'waiting_asset_plan'" class="panel asset-review-panel">
+          <div class="section-heading">
+            <span>配图方案审阅</span>
+            <el-tag type="warning" effect="plain">{{ assetPlanSlots.length }} 个槽位</el-tag>
+          </div>
+          <div class="asset-review-toolbar">
+            <el-input
+              v-model="assetPlanDraft.reviseInstruction"
+              placeholder="要求 AI 重拟，例如：减少表情包，多用真实图片和流程图"
+            />
+            <el-button plain @click="reviseAssetPlan">AI 重拟方案</el-button>
+          </div>
+          <div class="asset-plan-list">
+            <article v-for="slot in assetPlanSlots" :key="slot.slot_id" class="asset-plan-item">
+              <div class="asset-plan-item__header">
+                <el-checkbox v-model="slot.enabled">启用</el-checkbox>
+                <el-tag effect="plain">{{ slot.visual_type }}</el-tag>
+                <small>{{ slot.section_id }} / {{ slot.target_block_id }}</small>
+              </div>
+              <el-input v-model="slot.visual_intent" placeholder="配图意图" />
+              <el-input
+                :model-value="slot.provider_preference.join(',')"
+                placeholder="provider 顺序，逗号分隔"
+                @update:model-value="(value: string | number) => updateSlotProviders(slot, value)"
+              />
+              <el-input
+                :model-value="slot.search_queries.join(',')"
+                placeholder="搜索词，逗号分隔"
+                @update:model-value="(value: string | number) => updateSlotQueries(slot, value)"
+              />
+              <el-input v-model="slot.generation_prompt" type="textarea" :rows="2" />
+              <div class="asset-plan-grid">
+                <el-input v-model="slot.alt_text" placeholder="alt" />
+                <el-input v-model="slot.caption" placeholder="caption" />
+                <el-input v-model="slot.aspect_ratio" placeholder="比例" />
+              </div>
+              <p>{{ slot.paragraph_excerpt }}</p>
+            </article>
+          </div>
+          <el-input
+            v-model="assetPlanDraft.feedback"
+            type="textarea"
+            :rows="2"
+            placeholder="可选：确认配图方案时附带反馈"
+          />
+          <div class="asset-review-actions">
+            <el-button plain @click="skipAssetPlan">跳过配图</el-button>
+            <el-button type="primary" :icon="Check" :disabled="!canConfirmAssetPlan" @click="confirmAssetPlan">
+              确认配图方案
+            </el-button>
+          </div>
         </section>
       </section>
 

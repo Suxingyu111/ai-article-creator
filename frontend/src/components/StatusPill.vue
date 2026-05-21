@@ -10,6 +10,7 @@ const statusMap: Record<string, { label: string; type: 'primary' | 'success' | '
   running: { label: '运行中', type: 'primary' },
   waiting_title: { label: '待定标题', type: 'warning' },
   waiting_outline: { label: '待审大纲', type: 'warning' },
+  waiting_asset_plan: { label: '待审配图', type: 'warning' },
   generating_body: { label: '正文生成', type: 'primary' },
   generating_assets: { label: '素材生成', type: 'primary' },
   completed: { label: '已完成', type: 'success' },

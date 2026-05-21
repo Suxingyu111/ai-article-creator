@@ -1,5 +1,5 @@
-from app.models.articles import Article, ArticleRun, ArticleVersion
-from app.models.assets import Asset
+from app.models.articles import Article, ArticleAssistantOperation, ArticleRun, ArticleVersion
+from app.models.assets import Asset, AssetRevision
 from app.models.auth import (
     AdminAuditLog,
     AuthSession,
@@ -18,9 +18,11 @@ __all__ = [
     "AdminAuditLog",
     "AgentExecutionLog",
     "Article",
+    "ArticleAssistantOperation",
     "ArticleRun",
     "ArticleVersion",
     "Asset",
+    "AssetRevision",
     "AuthSession",
     "Base",
     "EmailVerificationToken",

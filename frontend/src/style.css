@@ -671,6 +671,90 @@ a {
   line-height: 1.45;
 }
 
+.asset-actions,
+.assistant-actions,
+.asset-review-actions,
+.asset-review-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 10px;
+}
+
+.asset-actions button {
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  background: #fff;
+  color: #1f2937;
+  cursor: pointer;
+}
+
+.rendered-article p.is-selected {
+  border-left: 3px solid var(--color-teal);
+  padding-left: 10px;
+  background: #f0fdfa;
+}
+
+.assistant-panel {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 14px;
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.assistant-panel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.assistant-panel__header small,
+.assistant-suggestion small {
+  color: var(--color-muted);
+}
+
+.assistant-suggestion p {
+  margin: 8px 0 0;
+  line-height: 1.7;
+}
+
+.asset-plan-list {
+  display: grid;
+  gap: 12px;
+  margin: 14px 0;
+}
+
+.asset-plan-item {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.asset-plan-item__header,
+.asset-plan-grid {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+}
+
+.asset-plan-item p {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .plan-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

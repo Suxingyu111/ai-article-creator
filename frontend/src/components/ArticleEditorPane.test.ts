@@ -1,7 +1,14 @@
 import { mount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
 
 import ArticleEditorPane from './ArticleEditorPane.vue'
+import { applyArticleAssistantAction, createArticleAssistantAction } from '../api/articles'
+
+vi.mock('../api/articles', () => ({
+  createArticleAssistantAction: vi.fn(),
+  applyArticleAssistantAction: vi.fn(),
+}))
 
 describe('ArticleEditorPane', () => {
   it('renders markdown images inline after the related paragraph', () => {
@@ -45,5 +52,60 @@ describe('ArticleEditorPane', () => {
       figure.element.compareDocumentPosition(nextHeading.element)
       & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
+  })
+
+  it('creates and applies an AI assistant suggestion for a selected paragraph', async () => {
+    vi.mocked(createArticleAssistantAction).mockResolvedValue({
+      suggestion_id: 'assist_123',
+      article_id: 'article_123',
+      version_id: null,
+      action: 'optimize',
+      status: 'ready',
+      original_text: '真正稀缺的已经不是信息，而是行动能力。',
+      suggested_text: '真正重要的不是占有更多信息，而是把信息转化为可执行的行动。',
+      change_summary: '优化表达清晰度。',
+      patch: { operation: 'replace_selection', block_ids: ['block_1'] },
+      risk_flags: [],
+      usage: { model: 'local-assistant-fallback' },
+    })
+    vi.mocked(applyArticleAssistantAction).mockResolvedValue({
+      article_id: 'article_123',
+      version_id: 'version_2',
+      version_no: 2,
+      status: 'completed',
+    })
+    const wrapper = mount(ArticleEditorPane, {
+      props: {
+        articleId: 'article_123',
+        versionId: null,
+        markdown: '真正稀缺的已经不是信息，而是行动能力。',
+      },
+    })
+
+    await wrapper.find('[data-block-type="paragraph"]').trigger('click')
+    await wrapper.find('[data-test="assistant-optimize"]').trigger('click')
+    await flushPromises()
+
+    expect(createArticleAssistantAction).toHaveBeenCalledWith('article_123', {
+      version_id: null,
+      action: 'optimize',
+      selection: expect.objectContaining({
+        text: '真正稀缺的已经不是信息，而是行动能力。',
+      }),
+      instruction: null,
+      tone: null,
+      output_mode: 'suggestion',
+    })
+    expect(wrapper.text()).toContain('真正重要的不是占有更多信息')
+
+    await wrapper.find('[data-test="assistant-apply"]').trigger('click')
+    await flushPromises()
+
+    expect(applyArticleAssistantAction).toHaveBeenCalledWith('article_123', 'assist_123', {
+      base_version_id: null,
+      content_markdown: '真正重要的不是占有更多信息，而是把信息转化为可执行的行动。',
+      content_json: expect.objectContaining({ type: 'markdown' }),
+    })
+    expect(wrapper.text()).toContain('真正重要的不是占有更多信息')
   })
 })

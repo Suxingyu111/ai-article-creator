@@ -6,7 +6,9 @@ import {
   createArticleRun,
   getArticleRun,
   resumeArticleOutline,
+  resumeArticleAssetPlan,
   resumeArticleTitle,
+  reviseArticleAssetPlan,
 } from '../api/articleRuns'
 import type {
   ArticleRunCreateRequest,
@@ -14,8 +16,10 @@ import type {
   ArticleRunEvent,
   ArticleRunStatusResponse,
   ResumeOutlineRequest,
+  ResumeAssetPlanRequest,
   ResumeTitleRequest,
   TitleCandidate,
+  VisualAssetPlanSlot,
 } from '../types/articleRuns'
 
 interface ArticleRunState {
@@ -30,6 +34,7 @@ interface ArticleRunState {
   titleCandidates: TitleCandidate[]
   generatedOutline: ResumeOutlineRequest['outline']
   generatedAssets: Array<Record<string, unknown>>
+  assetPlanSlots: VisualAssetPlanSlot[]
 }
 
 export const useArticleRunsStore = defineStore('articleRuns', {
@@ -45,6 +50,7 @@ export const useArticleRunsStore = defineStore('articleRuns', {
     titleCandidates: [],
     generatedOutline: [],
     generatedAssets: [],
+    assetPlanSlots: [],
   }),
 
   actions: {
@@ -123,6 +129,31 @@ export const useArticleRunsStore = defineStore('articleRuns', {
       }
     },
 
+    async resumeAssetPlan(runId: string, payload: ResumeAssetPlanRequest) {
+      try {
+        const result = await resumeArticleAssetPlan(runId, payload)
+        this.patchStatus(result)
+        return result
+      } catch (error) {
+        this.error = normalizeError(error)
+        throw error
+      }
+    },
+
+    async reviseAssetPlan(runId: string, instruction: string) {
+      try {
+        const result = await reviseArticleAssetPlan(runId, {
+          instruction,
+          max_slots: this.assetPlanSlots.length || null,
+        })
+        this.assetPlanSlots = result.asset_plan.slots
+        return result
+      } catch (error) {
+        this.error = normalizeError(error)
+        throw error
+      }
+    },
+
     connectEvents(runId: string) {
       this.disconnectEvents()
       this.events = []
@@ -130,6 +161,7 @@ export const useArticleRunsStore = defineStore('articleRuns', {
       this.titleCandidates = []
       this.generatedOutline = []
       this.generatedAssets = []
+      this.assetPlanSlots = []
 
       const source = new EventSource(articleRunEventsUrl(runId), { withCredentials: true })
       const handleMessage = (message: MessageEvent) => {
@@ -175,6 +207,10 @@ export const useArticleRunsStore = defineStore('articleRuns', {
         'body.section.completed',
         'body.completed',
         'asset.plan.created',
+        'asset.plan.review_required',
+        'asset.plan.updated',
+        'asset.plan.resumed',
+        'asset.slot.disabled',
         'asset.policy.loaded',
         'asset.slot.started',
         'asset.strategy.decided',
@@ -258,6 +294,18 @@ export const useArticleRunsStore = defineStore('articleRuns', {
       }
       if (event.event === 'asset.completed') {
         this.generatedAssets = [...this.generatedAssets, event.data]
+      }
+      if (event.event === 'asset.plan.created') {
+        const slots = event.data.slots
+        if (Array.isArray(slots)) {
+          this.assetPlanSlots = slots as VisualAssetPlanSlot[]
+        }
+      }
+      if (event.event === 'asset.plan.review_required') {
+        const slots = event.data.slots
+        if (Array.isArray(slots)) {
+          this.assetPlanSlots = slots as VisualAssetPlanSlot[]
+        }
       }
       if (event.event === 'run.completed' && this.currentRun) {
         this.currentRun = {

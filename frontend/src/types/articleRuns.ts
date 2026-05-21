@@ -19,6 +19,7 @@ export type ArticleRunStatus =
   | 'running'
   | 'waiting_title'
   | 'waiting_outline'
+  | 'waiting_asset_plan'
   | 'generating_body'
   | 'generating_assets'
   | 'completed'
@@ -33,6 +34,7 @@ export interface ArticleRunCreateRequest {
   expected_length?: number
   visual_preference?: VisualStrategy[]
   hitl_mode?: HitlMode
+  asset_plan_review?: boolean
 }
 
 export interface ArticleRunCreatedResponse {
@@ -102,4 +104,63 @@ export interface ArticleRunStatusResponse {
   run_id: string
   article_id: string
   status: ArticleRunStatus
+}
+
+export interface VisualAssetPlanSlot {
+  slot_id: string
+  enabled?: boolean
+  section_id: string
+  target_block_id: string
+  paragraph_index: number
+  anchor_hash: string
+  paragraph_excerpt?: string | null
+  visual_intent: string
+  visual_type:
+    | 'real_photo'
+    | 'generated_image'
+    | 'diagram'
+    | 'icon'
+    | 'chart'
+    | 'concept_svg'
+    | 'humor_meme'
+  placement_kind: 'hero' | 'inline' | 'section_end'
+  insertion_rule: 'after_paragraph' | 'after_heading' | 'after_list' | 'section_end'
+  search_queries: string[]
+  generation_prompt: string
+  negative_prompt?: string | null
+  alt_text: string
+  caption: string
+  provider_preference: VisualStrategy[]
+  aspect_ratio: string
+  must_include?: string[]
+  must_avoid?: string[]
+  format_preference?: string[]
+  license_policy?: string | null
+  publish_context?: string | null
+  match_threshold?: number
+  priority: number
+  intent_tags?: string[]
+  risk_level?: 'low' | 'medium' | 'high'
+  style_preset?: string | null
+  provider_constraints?: Record<string, unknown>
+}
+
+export interface ResumeAssetPlanRequest {
+  decision: 'approve' | 'skip'
+  slots: VisualAssetPlanSlot[]
+  feedback?: string | null
+}
+
+export interface ReviseAssetPlanRequest {
+  base_plan_id?: string | null
+  instruction: string
+  max_slots?: number | null
+}
+
+export interface AssetPlanRevisionResponse {
+  run_id: string
+  asset_plan: {
+    slots: VisualAssetPlanSlot[]
+  }
+  change_summary: string
 }

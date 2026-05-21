@@ -2,7 +2,7 @@
 
 更新时间：2026-05-21
 
-本文档记录 AI 核心创作流程本批次新增和变更的接口行为，覆盖创作任务异步执行、默认自动创作闭环、可选 Human-in-the-loop 标题/大纲确认、SSE 实时事件、文章管理、文章版本读取和素材读取。用户认证、CSRF、会员权益和基础错误结构沿用 `docs/api/user-module-api.md` 与 `docs/api/backend-initial-api.md`。
+本文档记录 AI 核心创作流程本批次新增和变更的接口行为，覆盖创作任务异步执行、默认自动创作闭环、可选 Human-in-the-loop 标题/大纲/配图方案确认、SSE 实时事件、文章管理、文章版本读取、AI 编辑助手和素材调整。用户认证、CSRF、会员权益和基础错误结构沿用 `docs/api/user-module-api.md` 与 `docs/api/backend-initial-api.md`。
 
 ## 通用权限规则
 
@@ -17,10 +17,12 @@
 
 权限要求：需要登录，且需要 `X-CSRF-Token`。
 
-本接口在原有创建 `articles`、`article_runs`、扣减 `article_generation` 配额、写入 `run.created` 的基础上，新增异步生成任务派发能力。请求体新增 `hitl_mode`，默认值为 `auto`：
+本接口在原有创建 `articles`、`article_runs`、扣减 `article_generation` 配额、写入 `run.created` 的基础上，新增异步生成任务派发能力。请求体支持 `hitl_mode` 与 `asset_plan_review`：
 
 - `auto`：标题和大纲由系统自动选择/确认，worker 会串行执行标题、大纲、正文、配图分析、配图生成和文章版本落库。
 - `required`：标题和大纲都需要用户确认，worker 会分别停在 `waiting_title` 与 `waiting_outline`。
+- `asset_plan_review=false`：默认行为，配图计划生成后立即进入素材生成。
+- `asset_plan_review=true`：正文和配图计划生成后停在 `waiting_asset_plan`，前端可人工调整配图槽、provider、搜索词、提示词、caption 和插入位置，再调用 `resume-asset-plan` 继续生成素材。
 
 当 `ARTICLE_GENERATION_DISPATCH_MODE=local` 时：
 
@@ -72,6 +74,7 @@ interface ArticleRunCreateRequest {
     "svg"
   >;
   hitl_mode?: HitlMode;
+  asset_plan_review?: boolean;
 }
 ```
 
@@ -187,6 +190,108 @@ interface ResumeOutlineRequest {
 }
 ```
 
+### `POST /api/articles/runs/{run_id}/resume-asset-plan`
+
+权限要求：需要登录、只能操作自己的任务，且需要 `X-CSRF-Token`。
+
+状态要求：任务必须处于 `waiting_asset_plan`。如果当前状态不是 `waiting_asset_plan`，返回 `409 invalid_run_state`。
+
+请求体：
+
+```json
+{
+  "decision": "approve",
+  "slots": [
+    {
+      "slot_id": "asset_slot_1_pexels",
+      "enabled": true,
+      "section_id": "section_1",
+      "target_block_id": "section_1_p1",
+      "paragraph_index": 1,
+      "anchor_hash": "a1b2c3",
+      "paragraph_excerpt": "AI 帮助创作者把资料转化为行动。",
+      "visual_intent": "展示 AI 写作工作流从资料到行动的过程",
+      "visual_type": "real_photo",
+      "placement_kind": "inline",
+      "insertion_rule": "after_paragraph",
+      "search_queries": ["AI writing workflow workspace"],
+      "generation_prompt": "展示 AI 图文创作工作流的现代办公场景",
+      "negative_prompt": "不要出现夸张科幻元素",
+      "alt_text": "AI 图文创作工作流",
+      "caption": "从选题到配图的协作流程",
+      "provider_preference": ["pexels", "svg"],
+      "aspect_ratio": "16:9",
+      "must_include": ["workspace"],
+      "must_avoid": ["robot face"],
+      "priority": 1
+    }
+  ],
+  "feedback": "整体更真实，不要太像宣传海报"
+}
+```
+
+行为：
+
+- 校验任务归属和状态。
+- 校验每个 `target_block_id` 必须来自当前任务的 `body_semantic_blocks`。
+- 校验 provider 是否在当前用户会员权益范围内。
+- 保存 `approved_asset_plan` 到 `ArticleRun.state_json`。
+- 写入 `asset.plan.resumed`、必要时写入 `asset.slot.disabled`。
+- 将任务状态切换为 `generating_assets` 并重新派发 worker。
+
+成功响应：
+
+```json
+{
+  "run_id": "run_123",
+  "article_id": "article_123",
+  "status": "generating_assets"
+}
+```
+
+常见错误：
+
+- `409 invalid_run_state`：任务不在 `waiting_asset_plan`。
+- `409 asset_plan_missing`：任务缺少正文语义段落或待审配图方案。
+- `422 asset_plan_invalid_slot`：配图槽数量超过限制或字段不合法。
+- `422 asset_plan_block_not_found`：配图槽绑定的目标段落不存在。
+- `403 feature_forbidden`：当前会员不支持某个 provider。
+
+### `POST /api/articles/runs/{run_id}/asset-plan/revise`
+
+权限要求：需要登录、只能操作自己的任务，且需要 `X-CSRF-Token`。
+
+状态要求：任务必须处于 `waiting_asset_plan`。
+
+请求体：
+
+```json
+{
+  "base_plan_id": "current",
+  "instruction": "减少表情包，多用真实图片和流程图",
+  "max_slots": 4
+}
+```
+
+行为：
+
+- 基于当前 `state_json.asset_plan` 生成一份修订后的待审配图方案。
+- 当前实现先提供确定性策略：用户要求“真实”时优先调整为 `pexels -> svg`，用户要求减少表情包时把表情包槽降级为 `svg`。
+- 写入 `asset.plan.updated` 事件。
+- 不直接生成素材，仍需用户调用 `resume-asset-plan`。
+
+成功响应：
+
+```json
+{
+  "run_id": "run_123",
+  "asset_plan": {
+    "slots": []
+  },
+  "change_summary": "已根据用户指令调整待审配图方案。"
+}
+```
+
 ## 创作任务事件流
 
 ### `GET /api/articles/runs/{run_id}/events`
@@ -248,6 +353,10 @@ const source = new EventSource(`/api/articles/runs/${runId}/events?follow=true`,
 | `body.completed` | 正文全部生成完成。 |
 | `asset.semantic_blocks.created` | 正文语义段落锚点已解析完成，包含 `block_count` 和 `section_count`。 |
 | `asset.plan.created` | 配图计划已生成。 |
+| `asset.plan.review_required` | 配图方案等待人工审阅，包含 `slots` 和 `max_slots`。 |
+| `asset.plan.updated` | 用户要求 AI 重拟或调整待审配图方案。 |
+| `asset.plan.resumed` | 用户确认配图方案，任务继续进入素材生成。 |
+| `asset.slot.disabled` | 用户在配图方案审阅中禁用了部分槽位。 |
 | `asset.slot.started` | 某个配图槽开始处理，包含 `slot_id`、`section_id`、`target_block_id` 和 `provider`。 |
 | `asset.strategy.decided` | 多来源配图策略器已完成 provider 决策，包含 `selected_provider`、`fallback_chain` 和 `reason`。 |
 | `asset.policy.loaded` | 当前配图槽已加载 provider/fallback 策略，包含 `visual_type` 和最终 `fallback_chain`。 |
@@ -579,6 +688,174 @@ interface ArticleAsset {
   "status": "archived"
 }
 ```
+
+## AI 编辑助手接口
+
+### `POST /api/articles/{article_id}/assistant-actions`
+
+权限要求：需要登录、只能操作自己的文章，且需要 `X-CSRF-Token`。
+
+请求体：
+
+```json
+{
+  "version_id": "version_123",
+  "action": "optimize",
+  "selection": {
+    "text": "真正稀缺的已经不是信息，而是把信息转化为行动的能力。",
+    "block_ids": ["block_1"],
+    "anchor_hash": "block_1",
+    "start_offset": 0,
+    "end_offset": 24
+  },
+  "instruction": "帮我优化这段内容，让表达更自然但不要改变事实",
+  "tone": "professional",
+  "output_mode": "suggestion"
+}
+```
+
+字段规则：
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `version_id` | string/null | 否 | 建议绑定的文章版本。为空时表示当前文章暂无正式版本或使用前端当前内容。 |
+| `action` | enum | 是 | 支持 `optimize`、`rewrite`、`expand`、`shorten`、`change_tone`、`make_title`、`improve_intro`、`improve_conclusion`、`custom`。 |
+| `selection.text` | string | 是 | 用户选中的文本，长度 1 到 5000。 |
+| `selection.block_ids` | string[] | 否 | 前端选中的 block id。 |
+| `instruction` | string/null | 否 | 用户补充指令，最多 1000 字。 |
+| `tone` | string/null | 否 | 语气要求。 |
+
+成功响应：
+
+```json
+{
+  "suggestion_id": "assist_123",
+  "article_id": "article_123",
+  "version_id": "version_123",
+  "action": "optimize",
+  "status": "ready",
+  "original_text": "真正稀缺的已经不是信息，而是把信息转化为行动的能力。",
+  "suggested_text": "真正重要的不是占有更多信息，而是把信息转化为可执行的行动。",
+  "change_summary": "优化表达清晰度，并保留原始事实和观点。",
+  "patch": {
+    "operation": "replace_selection",
+    "block_ids": ["block_1"],
+    "anchor_hash": "block_1"
+  },
+  "risk_flags": [],
+  "usage": {
+    "model": "local-assistant-fallback",
+    "input_tokens": 24,
+    "output_tokens": 40
+  }
+}
+```
+
+行为说明：
+
+- 当前实现会持久化 `article_assistant_operations` 审计记录。
+- 未配置真实模型时使用本地确定性 fallback，方便开发和浏览器验收。
+- 该接口只生成建议，不修改文章内容。
+
+### `POST /api/articles/{article_id}/assistant-actions/{suggestion_id}/apply`
+
+权限要求：需要登录、只能操作自己的文章，且需要 `X-CSRF-Token`。
+
+请求体：
+
+```json
+{
+  "base_version_id": "version_123",
+  "content_markdown": "# 新版本\n\n这是接受 AI 建议后的正文。",
+  "content_json": {
+    "type": "markdown",
+    "markdown": "# 新版本\n\n这是接受 AI 建议后的正文。"
+  }
+}
+```
+
+行为说明：
+
+- 校验建议仍处于 `ready`。
+- 校验 `base_version_id` 与建议生成时绑定的基准版本一致，避免覆盖并发编辑。
+- 创建新的 `ArticleVersion`，更新 `Article.current_version_id`。
+- 将 `article_assistant_operations.status` 更新为 `applied`。
+
+成功响应：
+
+```json
+{
+  "article_id": "article_123",
+  "version_id": "version_456",
+  "version_no": 3,
+  "status": "completed"
+}
+```
+
+### `POST /api/articles/{article_id}/assistant-actions/{suggestion_id}/reject`
+
+权限要求：需要登录、只能操作自己的文章，且需要 `X-CSRF-Token`。
+
+行为说明：把未应用的建议标记为 `rejected`，不创建新版本。
+
+## 素材调整接口
+
+### `POST /api/assets/{asset_id}/revise`
+
+权限要求：需要登录、只能操作自己的素材，且需要 `X-CSRF-Token`。
+
+请求体：
+
+```json
+{
+  "article_id": "article_123",
+  "version_id": "version_123",
+  "action": "replace_search",
+  "instruction": "换成更真实的办公场景",
+  "provider_preference": ["svg"],
+  "target_block_id": "section_1_p1",
+  "paragraph_index": 1,
+  "aspect_ratio": "16:9"
+}
+```
+
+支持动作：
+
+| 动作 | 说明 |
+| --- | --- |
+| `replace_search` | 重新搜索或生成一张替换素材；无外部 provider 时使用本地 SVG fallback。 |
+| `regenerate` | 基于原素材意图重新生成。 |
+| `edit_image` | 对平台可编辑素材做图片编辑；第三方图库素材默认拒绝。 |
+| `change_provider` | 按 `provider_preference` 切换 provider。 |
+| `move` | 更新素材目标段落 metadata。 |
+| `detach` | 标记素材从文章中移除。 |
+
+成功响应：
+
+```json
+{
+  "asset_revision_id": "assetrev_123",
+  "asset_id": "asset_456",
+  "status": "ready",
+  "preview_url": "/generated-assets/run_123/asset_123_replace_search_rev_abc.svg",
+  "caption": "换成更真实的办公场景",
+  "metadata": {
+    "revision": {
+      "source_asset_id": "asset_123",
+      "revision_action": "replace_search",
+      "revision_instruction": "换成更真实的办公场景",
+      "provider": "svg"
+    }
+  }
+}
+```
+
+常见错误：
+
+- `404 asset_not_found`：素材不存在或无权访问。
+- `404 article_not_found`：文章不存在或无权访问。
+- `403 asset_revision_license_restricted`：第三方图库素材不允许直接 AI 二次编辑，应改用重新搜索替换。
+- `422`：请求字段不合法。
 
 ## AI 与素材配置
 

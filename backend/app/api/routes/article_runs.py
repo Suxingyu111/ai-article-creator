@@ -30,8 +30,11 @@ from app.schemas.article_runs import (
     ArticleRunCreated,
     ArticleRunDetail,
     ArticleRunStatusResponse,
+    AssetPlanRevisionResponse,
+    ResumeAssetPlanRequest,
     ResumeOutlineRequest,
     ResumeTitleRequest,
+    ReviseAssetPlanRequest,
 )
 from app.schemas.events import RunEventRead
 from app.services.article_runs import ArticleRunService
@@ -112,6 +115,33 @@ async def resume_outline(
     service: ArticleRunService = Depends(get_article_run_service),
 ) -> ArticleRunStatusResponse:
     return await service.resume_outline(run_id, payload, background_tasks=background_tasks)
+
+
+@router.post(
+    "/{run_id}/resume-asset-plan",
+    response_model=ArticleRunStatusResponse,
+    dependencies=[Depends(require_csrf)],
+)
+async def resume_asset_plan(
+    run_id: str,
+    payload: ResumeAssetPlanRequest,
+    background_tasks: BackgroundTasks,
+    service: ArticleRunService = Depends(get_article_run_service),
+) -> ArticleRunStatusResponse:
+    return await service.resume_asset_plan(run_id, payload, background_tasks=background_tasks)
+
+
+@router.post(
+    "/{run_id}/asset-plan/revise",
+    response_model=AssetPlanRevisionResponse,
+    dependencies=[Depends(require_csrf)],
+)
+async def revise_asset_plan(
+    run_id: str,
+    payload: ReviseAssetPlanRequest,
+    service: ArticleRunService = Depends(get_article_run_service),
+) -> AssetPlanRevisionResponse:
+    return await service.revise_asset_plan(run_id, payload)
 
 
 @router.get("/{run_id}/events")

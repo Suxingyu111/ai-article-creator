@@ -73,6 +73,8 @@ class ArticleCreationRunner:
                 await self._run_outline_phase(run)
             if run.status == RunStatus.generating_body.value:
                 await self._run_body_and_asset_phase(run, article)
+            if run.status == RunStatus.generating_assets.value:
+                await self._run_asset_generation_phase(run, article)
         except Exception as exc:
             await self.session.rollback()
             await self._mark_failed(run_id=run_id, error=exc)
@@ -174,9 +176,8 @@ class ArticleCreationRunner:
                 status_code=409,
                 code="title_not_confirmed",
                 detail="请先确认标题后再生成正文。",
-            )
+        )
         outline_result = _outline_result_from_run(run)
-        approved_outline = [item.model_dump() for item in outline_result.outline]
 
         body_result = await self._generate_body(run, run.selected_title, outline_result)
         run.state_json = {**(run.state_json or {}), "body": body_result.model_dump()}
@@ -186,7 +187,6 @@ class ArticleCreationRunner:
             data={"word_count": sum(section.word_count for section in body_result.sections)},
         )
 
-        await self._set_status(run, RunStatus.generating_assets)
         semantic_blocks = self.markdown_parser.parse_body(body_result)
         run.state_json = {
             **(run.state_json or {}),
@@ -214,6 +214,47 @@ class ArticleCreationRunner:
             event="asset.plan.created",
             data=asset_plan.model_dump(),
         )
+        if _asset_plan_review_required(run):
+            await self._set_status(run, RunStatus.waiting_asset_plan)
+            run.state_json = {
+                **(run.state_json or {}),
+                "asset_plan_review": {
+                    "required": True,
+                    "status": "waiting",
+                    "feedback": None,
+                },
+            }
+            await self.events.publish(
+                run_id=run.id,
+                event="asset.plan.review_required",
+                data={
+                    "run_id": run.id,
+                    "slots": [slot.model_dump() for slot in asset_plan.slots],
+                    "max_slots": self.settings.max_asset_slots_per_article,
+                },
+            )
+            await self.session.commit()
+            return
+
+        await self._set_status(run, RunStatus.generating_assets)
+        run.state_json = {
+            **(run.state_json or {}),
+            "approved_asset_plan": asset_plan.model_dump(),
+        }
+        await self._run_asset_generation_phase(run, article)
+
+    async def _run_asset_generation_phase(self, run: ArticleRun, article: Article) -> None:
+        if not run.selected_title:
+            raise AppError(
+                status_code=409,
+                code="title_not_confirmed",
+                detail="请先确认标题后再生成配图。",
+            )
+        outline_result = _outline_result_from_run(run)
+        approved_outline = [item.model_dump() for item in outline_result.outline]
+        body_result = _body_result_from_run(run)
+        semantic_blocks = _semantic_blocks_from_run(run)
+        asset_plan = _asset_plan_from_run(run)
         asset_results, placements = await self._generate_assets(run, article, asset_plan)
 
         composed = self.article_composer.compose(
@@ -761,6 +802,40 @@ def _outline_result_from_run(run: ArticleRun) -> OutlineResult:
     return OutlineResult(outline=sections, summary=summary)
 
 
+def _body_result_from_run(run: ArticleRun) -> BodyResult:
+    body_payload = (run.state_json or {}).get("body")
+    if not isinstance(body_payload, dict):
+        raise AppError(
+            status_code=409,
+            code="body_not_generated",
+            detail="当前任务缺少正文结果，无法继续生成配图。",
+        )
+    return BodyResult.model_validate(body_payload)
+
+
+def _semantic_blocks_from_run(run: ArticleRun) -> list[MarkdownSemanticBlock]:
+    blocks_payload = (run.state_json or {}).get("body_semantic_blocks")
+    if not isinstance(blocks_payload, list):
+        raise AppError(
+            status_code=409,
+            code="body_semantic_blocks_missing",
+            detail="当前任务缺少正文语义段落，无法继续生成配图。",
+        )
+    return [MarkdownSemanticBlock.model_validate(block) for block in blocks_payload]
+
+
+def _asset_plan_from_run(run: ArticleRun) -> VisualAssetPlan:
+    state = run.state_json or {}
+    plan_payload = state.get("approved_asset_plan") or state.get("asset_plan")
+    if not isinstance(plan_payload, dict):
+        raise AppError(
+            status_code=409,
+            code="asset_plan_missing",
+            detail="当前任务缺少配图方案，无法继续生成配图。",
+        )
+    return _normalize_visual_asset_plan(VisualAssetPlan.model_validate(plan_payload))
+
+
 def _select_title(title_result: TitleResult) -> str:
     for candidate in title_result.candidates:
         if candidate.id == title_result.recommended_candidate_id:
@@ -772,6 +847,10 @@ def _hitl_mode(run: ArticleRun) -> str:
     if run.input_json.get("hitl_mode") == "required":
         return "required"
     return "auto"
+
+
+def _asset_plan_review_required(run: ArticleRun) -> bool:
+    return bool(run.input_json.get("asset_plan_review"))
 
 
 def _preferred_asset_providers(run: ArticleRun) -> list[str]:

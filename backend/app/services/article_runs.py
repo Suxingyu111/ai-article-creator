@@ -19,8 +19,11 @@ from app.schemas.article_runs import (
     ArticleRunCreated,
     ArticleRunDetail,
     ArticleRunStatusResponse,
+    AssetPlanRevisionResponse,
+    ResumeAssetPlanRequest,
     ResumeOutlineRequest,
     ResumeTitleRequest,
+    ReviseAssetPlanRequest,
 )
 from app.schemas.events import RunEventRead
 from app.services.auth import QuotaService
@@ -211,6 +214,125 @@ class ArticleRunService:
         await self._dispatch_generation(run, background_tasks=background_tasks)
         return self._status_response(run)
 
+    async def resume_asset_plan(
+        self,
+        run_id: str,
+        payload: ResumeAssetPlanRequest | dict[str, Any],
+        *,
+        background_tasks: BackgroundTasks | None = None,
+    ) -> ArticleRunStatusResponse:
+        request = (
+            payload
+            if isinstance(payload, ResumeAssetPlanRequest)
+            else ResumeAssetPlanRequest.model_validate(payload)
+        )
+        run = await self._get_owned_run(run_id)
+        if run.status != RunStatus.waiting_asset_plan.value:
+            self._raise_invalid_state(run, expected=RunStatus.waiting_asset_plan)
+        validated_slots = await self._validated_asset_plan_slots(run, request)
+        previous = run.status
+        approved_plan = {"slots": validated_slots}
+        run.state_json = {
+            **(run.state_json or {}),
+            "approved_asset_plan": approved_plan,
+            "asset_plan_review": {
+                "required": True,
+                "status": "approved" if request.decision == "approve" else "skipped",
+                "feedback": request.feedback,
+            },
+        }
+        run.status = RunStatus.generating_assets.value
+        await self._append_event(
+            run_id=run.id,
+            event="run.status.changed",
+            data={
+                "run_id": run.id,
+                "from_status": previous,
+                "to_status": run.status,
+            },
+        )
+        disabled_count = len([slot for slot in request.slots if not slot.enabled])
+        if disabled_count:
+            await self._append_event(
+                run_id=run.id,
+                event="asset.slot.disabled",
+                data={"disabled_count": disabled_count},
+            )
+        await self._append_event(
+            run_id=run.id,
+            event="asset.plan.resumed",
+            data={
+                "run_id": run.id,
+                "slot_count": len(validated_slots),
+                "feedback": request.feedback,
+            },
+        )
+        await self._dispatch_generation(run, background_tasks=background_tasks)
+        return self._status_response(run)
+
+    async def revise_asset_plan(
+        self,
+        run_id: str,
+        payload: ReviseAssetPlanRequest,
+    ) -> AssetPlanRevisionResponse:
+        run = await self._get_owned_run(run_id)
+        if run.status != RunStatus.waiting_asset_plan.value:
+            self._raise_invalid_state(run, expected=RunStatus.waiting_asset_plan)
+        state = run.state_json or {}
+        plan = state.get("asset_plan")
+        if not isinstance(plan, dict) or not isinstance(plan.get("slots"), list):
+            raise AppError(
+                status_code=409,
+                code="asset_plan_missing",
+                detail="当前任务没有待审配图方案。",
+            )
+        slots = list(plan["slots"])
+        max_slots = payload.max_slots if payload.max_slots is not None else len(slots)
+        revised_slots: list[dict[str, Any]] = []
+        for slot in slots[:max_slots]:
+            if not isinstance(slot, dict):
+                continue
+            revised = dict(slot)
+            instruction = payload.instruction
+            if "减少" in instruction and any(
+                provider in revised.get("provider_preference", [])
+                for provider in ["bing_meme", "giphy", "imgflip", "local_meme_template"]
+            ):
+                revised["provider_preference"] = ["svg"]
+                revised["visual_type"] = "concept_svg"
+            if "真实" in instruction:
+                revised["provider_preference"] = ["pexels", "svg"]
+                revised["visual_type"] = "real_photo"
+            revised_slots.append(revised)
+        revised_plan = {"slots": revised_slots}
+        review_state = state.get("asset_plan_review")
+        if not isinstance(review_state, dict):
+            review_state = {}
+        run.state_json = {
+            **state,
+            "asset_plan": revised_plan,
+            "asset_plan_review": {
+                **review_state,
+                "status": "revised",
+                "feedback": payload.instruction,
+            },
+        }
+        await self._append_event(
+            run_id=run.id,
+            event="asset.plan.updated",
+            data={
+                "run_id": run.id,
+                "slot_count": len(revised_slots),
+                "change_summary": "已根据用户指令调整待审配图方案。",
+            },
+        )
+        await self.session.commit()
+        return AssetPlanRevisionResponse(
+            run_id=run.id,
+            asset_plan=revised_plan,
+            change_summary="已根据用户指令调整待审配图方案。",
+        )
+
     async def list_events(self, run_id: str) -> list[RunEventRead]:
         await self._get_owned_run(run_id)
         result = await self.session.execute(
@@ -264,6 +386,51 @@ class ArticleRunService:
                 detail="创作任务不存在或无权访问。",
             )
         return RunStatus(status_value)
+
+    async def _validated_asset_plan_slots(
+        self,
+        run: ArticleRun,
+        request: ResumeAssetPlanRequest,
+    ) -> list[dict[str, Any]]:
+        if request.decision == "skip":
+            return []
+        state = run.state_json or {}
+        blocks = state.get("body_semantic_blocks")
+        if not isinstance(blocks, list):
+            raise AppError(
+                status_code=409,
+                code="asset_plan_missing",
+                detail="当前任务缺少正文语义段落，无法确认配图方案。",
+            )
+        block_ids = {
+            block.get("block_id")
+            for block in blocks
+            if isinstance(block, dict) and isinstance(block.get("block_id"), str)
+        }
+        enabled_slots = [slot for slot in request.slots if slot.enabled]
+        if len(enabled_slots) > get_settings().max_asset_slots_per_article:
+            raise AppError(
+                status_code=422,
+                code="asset_plan_invalid_slot",
+                detail="配图槽数量超过当前系统限制。",
+            )
+        visual_preferences: list[str] = []
+        validated_slots: list[dict[str, Any]] = []
+        for slot in enabled_slots:
+            if slot.target_block_id not in block_ids:
+                raise AppError(
+                    status_code=422,
+                    code="asset_plan_block_not_found",
+                    detail="配图槽绑定的目标段落不存在。",
+                )
+            slot_payload = slot.model_dump(mode="json", exclude={"enabled"})
+            validated_slots.append(slot_payload)
+            visual_preferences.extend(slot_payload["provider_preference"])
+        await QuotaService(session=self.session).ensure_visual_preferences_allowed(
+            user_id=self.current_user.id,
+            visual_preference=list(dict.fromkeys(visual_preferences)),
+        )
+        return validated_slots
 
     async def _get_owned_run(self, run_id: str) -> ArticleRun:
         result = await self.session.execute(

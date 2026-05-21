@@ -6,8 +6,11 @@ import type {
   ArticleRunCreatedResponse,
   ArticleRunDetail,
   ArticleRunStatusResponse,
+  AssetPlanRevisionResponse,
   ResumeOutlineRequest,
+  ResumeAssetPlanRequest,
   ResumeTitleRequest,
+  ReviseAssetPlanRequest,
 } from '../types/articleRuns'
 
 export function createArticleRun(payload: ArticleRunCreateRequest) {
@@ -36,6 +39,20 @@ export function resumeArticleTitle(runId: string, payload: ResumeTitleRequest) {
 
 export function resumeArticleOutline(runId: string, payload: ResumeOutlineRequest) {
   return requestJson<ArticleRunStatusResponse>(`/api/articles/runs/${runId}/resume-outline`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function resumeArticleAssetPlan(runId: string, payload: ResumeAssetPlanRequest) {
+  return requestJson<ArticleRunStatusResponse>(`/api/articles/runs/${runId}/resume-asset-plan`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function reviseArticleAssetPlan(runId: string, payload: ReviseAssetPlanRequest) {
+  return requestJson<AssetPlanRevisionResponse>(`/api/articles/runs/${runId}/asset-plan/revise`, {
     method: 'POST',
     body: JSON.stringify(payload),
   })

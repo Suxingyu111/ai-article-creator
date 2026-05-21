@@ -3,11 +3,27 @@ import Image from '@tiptap/extension-image'
 import Placeholder from '@tiptap/extension-placeholder'
 import StarterKit from '@tiptap/starter-kit'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
-import { computed } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { onBeforeUnmount } from 'vue'
+import { ElMessage } from 'element-plus'
+
+import {
+  applyArticleAssistantAction,
+  createArticleAssistantAction,
+} from '../api/articles'
+import type {
+  ArticleAssistAction,
+  ArticleAssistantSuggestion,
+} from '../types/articles'
 
 const props = defineProps<{
   markdown?: string | null
+  articleId?: string | null
+  versionId?: string | null
+}>()
+
+const emit = defineEmits<{
+  applied: [payload: { versionId: string; contentMarkdown: string }]
 }>()
 
 type RenderedMarkdownBlock =
@@ -15,8 +31,31 @@ type RenderedMarkdownBlock =
   | { type: 'paragraph'; text: string }
   | { type: 'image'; alt: string; src: string; caption: string }
 
-const markdownContent = computed(() => props.markdown?.trim() ?? '')
+const localMarkdown = ref(props.markdown?.trim() ?? '')
+const selectedText = ref('')
+const selectedBlockId = ref<string | null>(null)
+const customInstruction = ref('')
+const assistant = reactive<{
+  isLoading: boolean
+  suggestion: ArticleAssistantSuggestion | null
+}>({
+  isLoading: false,
+  suggestion: null,
+})
+
+watch(
+  () => props.markdown,
+  (value) => {
+    localMarkdown.value = value?.trim() ?? ''
+    selectedText.value = ''
+    selectedBlockId.value = null
+    assistant.suggestion = null
+  },
+)
+
+const markdownContent = computed(() => localMarkdown.value.trim())
 const renderedBlocks = computed(() => parseMarkdownBlocks(markdownContent.value))
+const canUseAssistant = computed(() => Boolean(selectedText.value.trim()))
 
 const editor = useEditor({
   extensions: [
@@ -118,6 +157,108 @@ function nextCaption(lines: string[], startIndex: number) {
 function stripInlineMarkdown(value: string) {
   return value.replace(/^\*+|\*+$/g, '').trim()
 }
+
+function selectRenderedBlock(block: RenderedMarkdownBlock, index: number) {
+  if (block.type !== 'paragraph') return
+  selectedText.value = block.text
+  selectedBlockId.value = `block_${index}`
+  assistant.suggestion = null
+}
+
+async function requestAssistant(action: ArticleAssistAction) {
+  if (!selectedText.value.trim()) {
+    ElMessage.warning('请先选择一段正文。')
+    return
+  }
+  if (!props.articleId) {
+    assistant.suggestion = localSuggestion(action)
+    return
+  }
+  assistant.isLoading = true
+  try {
+    assistant.suggestion = await createArticleAssistantAction(props.articleId, {
+      version_id: props.versionId ?? null,
+      action,
+      selection: {
+        text: selectedText.value,
+        block_ids: selectedBlockId.value ? [selectedBlockId.value] : [],
+        anchor_hash: selectedBlockId.value,
+        start_offset: 0,
+        end_offset: selectedText.value.length,
+      },
+      instruction: customInstruction.value.trim() || null,
+      tone: null,
+      output_mode: 'suggestion',
+    })
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : 'AI 编辑建议生成失败。')
+  } finally {
+    assistant.isLoading = false
+  }
+}
+
+async function applyAssistantSuggestion() {
+  if (!assistant.suggestion) return
+  const nextMarkdown = replaceFirst(
+    localMarkdown.value,
+    assistant.suggestion.original_text,
+    assistant.suggestion.suggested_text,
+  )
+  localMarkdown.value = nextMarkdown
+  selectedText.value = assistant.suggestion.suggested_text
+  if (props.articleId) {
+    try {
+      const result = await applyArticleAssistantAction(
+        props.articleId,
+        assistant.suggestion.suggestion_id,
+        {
+          base_version_id: assistant.suggestion.version_id,
+          content_markdown: nextMarkdown,
+          content_json: {
+            type: 'markdown',
+            markdown: nextMarkdown,
+          },
+        },
+      )
+      emit('applied', {
+        versionId: result.version_id,
+        contentMarkdown: nextMarkdown,
+      })
+      ElMessage.success('AI 建议已保存为新版本。')
+    } catch (error) {
+      ElMessage.error(error instanceof Error ? error.message : 'AI 建议应用失败。')
+      return
+    }
+  }
+  assistant.suggestion = null
+}
+
+function localSuggestion(action: ArticleAssistAction): ArticleAssistantSuggestion {
+  const text = selectedText.value.trim()
+  const suggested =
+    action === 'shorten'
+      ? `${text.slice(0, Math.max(20, Math.floor(text.length / 2))).replace(/[，。；、]$/, '')}。`
+      : `${text} 这句话可以更清晰地表达为：真正重要的不是占有更多信息，而是把信息转化为可执行的行动。`
+  return {
+    suggestion_id: 'assist_local',
+    article_id: props.articleId ?? 'local',
+    version_id: props.versionId ?? null,
+    action,
+    status: 'ready',
+    original_text: text,
+    suggested_text: suggested,
+    change_summary: '本地兜底建议。',
+    patch: { operation: 'replace_selection', block_ids: selectedBlockId.value ? [selectedBlockId.value] : [] },
+    risk_flags: [],
+    usage: { model: 'local-ui-fallback' },
+  }
+}
+
+function replaceFirst(source: string, from: string, to: string) {
+  const index = source.indexOf(from)
+  if (index < 0) return source
+  return `${source.slice(0, index)}${to}${source.slice(index + from.length)}`
+}
 </script>
 
 <template>
@@ -129,7 +270,34 @@ function stripInlineMarkdown(value: string) {
         <el-button size="small" @click="editor?.chain().focus().toggleBulletList().run()">列表</el-button>
         <el-button size="small" @click="editor?.chain().focus().toggleBlockquote().run()">引用</el-button>
       </el-button-group>
-      <el-button size="small" type="primary" plain>局部重写</el-button>
+      <el-button
+        size="small"
+        type="primary"
+        plain
+        data-test="assistant-optimize"
+        :disabled="!canUseAssistant || assistant.isLoading"
+        @click="requestAssistant('optimize')"
+      >
+        优化选中段落
+      </el-button>
+      <el-button
+        size="small"
+        plain
+        data-test="assistant-shorten"
+        :disabled="!canUseAssistant || assistant.isLoading"
+        @click="requestAssistant('shorten')"
+      >
+        压缩
+      </el-button>
+      <el-button
+        size="small"
+        plain
+        data-test="assistant-expand"
+        :disabled="!canUseAssistant || assistant.isLoading"
+        @click="requestAssistant('expand')"
+      >
+        扩写
+      </el-button>
     </div>
 
     <article v-if="markdownContent" class="rendered-article">
@@ -146,9 +314,44 @@ function stripInlineMarkdown(value: string) {
           />
           <figcaption>{{ block.caption || block.alt || '文章配图' }}</figcaption>
         </figure>
-        <p v-else data-block-type="paragraph">{{ block.text }}</p>
+        <p
+          v-else
+          data-block-type="paragraph"
+          :class="{ 'is-selected': selectedText === block.text }"
+          @click="selectRenderedBlock(block, index)"
+        >
+          {{ block.text }}
+        </p>
       </template>
     </article>
     <EditorContent v-else :editor="editor" />
+
+    <aside v-if="selectedText || assistant.suggestion" class="assistant-panel">
+      <div class="assistant-panel__header">
+        <strong>AI 编辑助手</strong>
+        <small>{{ selectedText ? `${selectedText.length} 字` : '未选择段落' }}</small>
+      </div>
+      <el-input
+        v-model="customInstruction"
+        type="textarea"
+        :rows="2"
+        placeholder="可选：补充改写要求"
+      />
+      <div v-if="assistant.suggestion" class="assistant-suggestion">
+        <small>{{ assistant.suggestion.change_summary }}</small>
+        <p>{{ assistant.suggestion.suggested_text }}</p>
+        <div class="assistant-actions">
+          <el-button
+            size="small"
+            type="primary"
+            data-test="assistant-apply"
+            @click="applyAssistantSuggestion"
+          >
+            接受建议
+          </el-button>
+          <el-button size="small" @click="assistant.suggestion = null">拒绝</el-button>
+        </div>
+      </div>
+    </aside>
   </section>
 </template>

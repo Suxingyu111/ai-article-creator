@@ -5,12 +5,17 @@ from app.api.deps import CurrentUser, get_current_user, get_db_session, require_
 from app.models.enums import ArticleStatus
 from app.schemas.articles import (
     ArticleAssetRead,
+    ArticleAssistantActionCreate,
+    ArticleAssistantApplyRequest,
+    ArticleAssistantSuggestionRead,
     ArticleDetail,
     ArticleListResponse,
     ArticleStatusResponse,
     ArticleUpdateRequest,
+    ArticleVersionCreatedResponse,
     ArticleVersionRead,
 )
+from app.services.article_assistant import ArticleAssistantService
 from app.services.articles import ArticleService
 
 router = APIRouter()
@@ -21,6 +26,13 @@ def get_article_service(
     current_user: CurrentUser = Depends(get_current_user),
 ) -> ArticleService:
     return ArticleService(session=session, current_user=current_user)
+
+
+def get_article_assistant_service(
+    session: AsyncSession = Depends(get_db_session),
+    current_user: CurrentUser = Depends(get_current_user),
+) -> ArticleAssistantService:
+    return ArticleAssistantService(session=session, current_user=current_user)
 
 
 @router.get("", response_model=ArticleListResponse)
@@ -61,6 +73,58 @@ async def list_article_assets(
     service: ArticleService = Depends(get_article_service),
 ) -> list[ArticleAssetRead]:
     return await service.list_assets(article_id)
+
+
+@router.post(
+    "/{article_id}/assistant-actions",
+    response_model=ArticleAssistantSuggestionRead,
+    dependencies=[Depends(require_csrf)],
+)
+async def create_article_assistant_action(
+    article_id: str,
+    payload: ArticleAssistantActionCreate,
+    service: ArticleAssistantService = Depends(get_article_assistant_service),
+) -> ArticleAssistantSuggestionRead:
+    return await service.create_suggestion(article_id, payload)
+
+
+@router.get(
+    "/{article_id}/assistant-actions/{suggestion_id}",
+    response_model=ArticleAssistantSuggestionRead,
+)
+async def get_article_assistant_action(
+    article_id: str,
+    suggestion_id: str,
+    service: ArticleAssistantService = Depends(get_article_assistant_service),
+) -> ArticleAssistantSuggestionRead:
+    return await service.get_suggestion(article_id, suggestion_id)
+
+
+@router.post(
+    "/{article_id}/assistant-actions/{suggestion_id}/apply",
+    response_model=ArticleVersionCreatedResponse,
+    dependencies=[Depends(require_csrf)],
+)
+async def apply_article_assistant_action(
+    article_id: str,
+    suggestion_id: str,
+    payload: ArticleAssistantApplyRequest,
+    service: ArticleAssistantService = Depends(get_article_assistant_service),
+) -> ArticleVersionCreatedResponse:
+    return await service.apply_suggestion(article_id, suggestion_id, payload)
+
+
+@router.post(
+    "/{article_id}/assistant-actions/{suggestion_id}/reject",
+    response_model=ArticleAssistantSuggestionRead,
+    dependencies=[Depends(require_csrf)],
+)
+async def reject_article_assistant_action(
+    article_id: str,
+    suggestion_id: str,
+    service: ArticleAssistantService = Depends(get_article_assistant_service),
+) -> ArticleAssistantSuggestionRead:
+    return await service.reject_suggestion(article_id, suggestion_id)
 
 
 @router.patch(

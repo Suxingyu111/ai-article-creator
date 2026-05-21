@@ -30,6 +30,7 @@ class RunStatus(StrEnum):
     running = "running"
     waiting_title = "waiting_title"
     waiting_outline = "waiting_outline"
+    waiting_asset_plan = "waiting_asset_plan"
     generating_body = "generating_body"
     generating_assets = "generating_assets"
     completed = "completed"

@@ -20,6 +20,7 @@ const form = reactive<ArticleRunCreateRequest>({
   expected_length: 3000,
   visual_preference: ['pexels', 'mermaid', 'iconify', 'svg'],
   hitl_mode: 'auto',
+  asset_plan_review: false,
 })
 
 const visualOptions: Array<{ label: string; value: VisualStrategy }> = [
@@ -101,6 +102,13 @@ async function submit() {
               <el-radio-button value="auto">自动生成完整文章</el-radio-button>
               <el-radio-button value="required">标题和大纲需确认</el-radio-button>
             </el-radio-group>
+          </el-form-item>
+          <el-form-item label="配图方案">
+            <el-switch
+              v-model="form.asset_plan_review"
+              active-text="生成方案后人工审阅"
+              inactive-text="自动生成配图"
+            />
           </el-form-item>
           <el-button type="primary" :icon="MagicStick" :loading="store.isCreating" @click="submit">
             创建任务

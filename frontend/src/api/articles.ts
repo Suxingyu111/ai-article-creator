@@ -1,9 +1,15 @@
 import { requestJson } from './http'
 import type {
   ArticleAsset,
+  ArticleAssistantActionRequest,
+  ArticleAssistantApplyRequest,
+  ArticleAssistantSuggestion,
   ArticleDetail,
   ArticleListQuery,
   ArticleListResponse,
+  ArticleVersionCreatedResponse,
+  AssetRevisionRequest,
+  AssetRevisionResponse,
   ArticleVersion,
 } from '../types/articles'
 
@@ -27,4 +33,44 @@ export function listArticleVersions(articleId: string) {
 
 export function listArticleAssets(articleId: string) {
   return requestJson<ArticleAsset[]>(`/api/articles/${articleId}/assets`)
+}
+
+export function createArticleAssistantAction(
+  articleId: string,
+  payload: ArticleAssistantActionRequest,
+) {
+  return requestJson<ArticleAssistantSuggestion>(`/api/articles/${articleId}/assistant-actions`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function applyArticleAssistantAction(
+  articleId: string,
+  suggestionId: string,
+  payload: ArticleAssistantApplyRequest,
+) {
+  return requestJson<ArticleVersionCreatedResponse>(
+    `/api/articles/${articleId}/assistant-actions/${suggestionId}/apply`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  )
+}
+
+export function rejectArticleAssistantAction(articleId: string, suggestionId: string) {
+  return requestJson<ArticleAssistantSuggestion>(
+    `/api/articles/${articleId}/assistant-actions/${suggestionId}/reject`,
+    {
+      method: 'POST',
+    },
+  )
+}
+
+export function reviseAsset(assetId: string, payload: AssetRevisionRequest) {
+  return requestJson<AssetRevisionResponse>(`/api/assets/${assetId}/revise`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
 }

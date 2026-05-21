@@ -118,4 +118,35 @@ describe('AssetStrategyPanel', () => {
     expect(wrapper.text()).toContain('质量门 87')
     expect(wrapper.text()).toContain('段落核心实体匹配')
   })
+
+  it('emits asset revision actions from result controls', async () => {
+    const wrapper = mount(AssetStrategyPanel, {
+      props: {
+        assets: [
+          {
+            id: 'asset_123',
+            provider: 'svg',
+            asset_type: 'svg',
+            title: 'AI 创作流程图',
+            storage_url: '/generated-assets/run_123/asset_slot_1.svg',
+            metadata: {
+              target_block_id: 'section_1_p1',
+              paragraph_index: 1,
+              caption: 'AI 创作流程图',
+            },
+          },
+        ],
+      },
+    })
+
+    await wrapper.find('[data-test="asset-replace-search"]').trigger('click')
+    await wrapper.find('[data-test="asset-regenerate"]').trigger('click')
+    await wrapper.find('[data-test="asset-detach"]').trigger('click')
+
+    expect(wrapper.emitted('revise')).toEqual([
+      [{ assetId: 'asset_123', action: 'replace_search' }],
+      [{ assetId: 'asset_123', action: 'regenerate' }],
+      [{ assetId: 'asset_123', action: 'detach' }],
+    ])
+  })
 })

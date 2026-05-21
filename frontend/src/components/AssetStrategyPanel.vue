@@ -6,6 +6,10 @@ const props = defineProps<{
   assets?: unknown[]
 }>()
 
+const emit = defineEmits<{
+  revise: [payload: { assetId: string; action: 'replace_search' | 'regenerate' | 'detach' }]
+}>()
+
 const strategies = [
   { name: 'Pexels', icon: 'lucide:image', state: '候选 12' },
   { name: 'Unsplash', icon: 'lucide:camera', state: '照片' },
@@ -180,6 +184,20 @@ function assetImageUrl(asset: Record<string, unknown>) {
   return null
 }
 
+function assetId(asset: Record<string, unknown>) {
+  const value = asset.asset_id ?? asset.id
+  return typeof value === 'string' ? value : ''
+}
+
+function emitRevision(
+  asset: Record<string, unknown>,
+  action: 'replace_search' | 'regenerate' | 'detach',
+) {
+  const id = assetId(asset)
+  if (!id) return
+  emit('revise', { assetId: id, action })
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -239,6 +257,25 @@ function sourceHost(value: string) {
           <small v-if="assetQuality(asset)" class="asset-match">{{ assetQuality(asset) }}</small>
           <small v-if="assetFallback(asset)" class="asset-fallback">{{ assetFallback(asset) }}</small>
           <p v-if="assetReason(asset)" class="asset-reason">{{ assetReason(asset) }}</p>
+          <div class="asset-actions">
+            <button
+              type="button"
+              data-test="asset-replace-search"
+              @click="emitRevision(asset, 'replace_search')"
+            >
+              换一张
+            </button>
+            <button
+              type="button"
+              data-test="asset-regenerate"
+              @click="emitRevision(asset, 'regenerate')"
+            >
+              重新生成
+            </button>
+            <button type="button" data-test="asset-detach" @click="emitRevision(asset, 'detach')">
+              移除
+            </button>
+          </div>
         </div>
       </div>
     </div>

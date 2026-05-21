@@ -55,6 +55,44 @@ class ArticleVersion(Base):
     )
 
 
+class ArticleAssistantOperation(Base):
+    __tablename__ = "article_assistant_operations"
+
+    id: Mapped[str] = mapped_column(
+        String(40),
+        primary_key=True,
+        default=lambda: new_prefixed_id("assist"),
+    )
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
+    article_id: Mapped[str] = mapped_column(ForeignKey("articles.id"), index=True, nullable=False)
+    base_version_id: Mapped[str | None] = mapped_column(
+        ForeignKey("article_versions.id"),
+        index=True,
+    )
+    applied_version_id: Mapped[str | None] = mapped_column(String(40), index=True)
+    action: Mapped[str] = mapped_column(String(40), nullable=False)
+    instruction: Mapped[str | None] = mapped_column(Text)
+    selection_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    request_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    response_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="ready")
+    risk_flags_json: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    usage_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    error_code: Mapped[str | None] = mapped_column(String(80))
+    error_message: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utc_now,
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utc_now,
+        onupdate=utc_now,
+        nullable=False,
+    )
+
+
 class ArticleRun(TimestampMixin, Base):
     __tablename__ = "article_runs"
 

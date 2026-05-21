@@ -209,6 +209,24 @@
   - 浏览器验收确认 Mermaid 素材以 `image/png` 和 `.png` 文件落库，素材面板展示 `13 类`、授权/署名信息、质量门分数和 provider 降级链；浏览器 console warning 为空。
   - 验收截图和摘要保存在 `output/playwright/image-source-optimization/`：`01-new-run-all-provider-options.png`、`02-workspace-all-providers-completed.png`、`03-editor-assets-quality-attribution.png`、`browser-validation-summary.json`。
   - 验收过程中补充修复：强制补齐用户选择 provider 的槽位覆盖；保留显式 GIPHY/表情包偏好；Iconify、本地表情包模板按受控素材评分；Mermaid mock 模式按 PNG/PDF/SVG 输出真实 MIME 和扩展名；前端 SSE 订阅新增 `asset.policy.loaded`、`asset.candidate.rejected`、`asset.quality.checked`。
+- 2026-05-21 人机协作与 AI 编辑增强补充：
+  - 根据 `docs/design/article-human-ai-collaboration-extension-design.md` 完成配图方案人工审阅、AI 编辑助手和素材调整首批实现。
+  - `ArticleRunCreate` 新增 `asset_plan_review`。开启后，工作流会在 `asset.plan.created` 后进入 `waiting_asset_plan`，写入 `asset.plan.review_required`，不立即生成素材。
+  - 新增 `RunStatus.waiting_asset_plan`，新增 `POST /api/articles/runs/{run_id}/resume-asset-plan` 和 `POST /api/articles/runs/{run_id}/asset-plan/revise`。
+  - `resume-asset-plan` 会校验任务归属、目标正文 block、provider 权益和槽位数量，保存 `approved_asset_plan` 后进入 `generating_assets` 并继续现有 `VisualAssetOrchestrator` 链路。
+  - 新增 `article_assistant_operations` 表和 `ArticleAssistantService`，支持 `optimize`、`rewrite`、`expand`、`shorten`、`change_tone`、`make_title`、`improve_intro`、`improve_conclusion`、`custom` 等 AI 编辑动作。
+  - AI 编辑建议默认只生成结构化建议，不直接覆盖正文；调用 `apply` 后创建新的 `ArticleVersion` 并更新 `current_version_id`。
+  - 新增 `asset_revisions` 表、`AssetRevisionService` 和 `POST /api/assets/{asset_id}/revise`，支持 `replace_search`、`regenerate`、`edit_image`、`change_provider`、`move`、`detach`。第三方图库素材默认拒绝 `edit_image`，要求改用重新搜索替换。
+  - 前端新建页新增“生成方案后人工审阅”开关；工作区新增配图方案审阅面板，可启用/禁用 slot、修改 provider、搜索词、生成提示词、alt、caption 和比例，并支持 AI 重拟方案。
+  - 编辑器新增 AI 编辑助手，可点击正文段落后生成优化、压缩、扩写建议，接受后通过后端保存新版本。
+  - 素材策略面板新增“换一张”“重新生成”“移除”操作，编辑器页面会调用素材调整接口并刷新素材列表。
+  - 新增后端测试 `backend/tests/test_human_ai_collaboration.py`，覆盖配图方案暂停、恢复后继续生成、AI 编辑建议应用为新版本、素材替换和图库图片编辑授权限制。
+  - 新增前端组件测试覆盖编辑器 AI 建议生成/应用和素材调整按钮事件。
+  - 已回归 `backend/.venv/bin/ruff check app tests`、`backend/.venv/bin/python -m pytest`（52 passed）、`npm run test:unit`（15 passed）和 `npm run build`。
+  - 浏览器最终验收使用隔离 SQLite 后端、`DEEPSEEK_API_KEY=`、`ARTICLE_GENERATION_DISPATCH_MODE=local`、`ASSET_PROVIDER_MOCK_MODE=true`、`MAX_ASSET_SLOTS_PER_ARTICLE=4` 和 Vite 前端完成注册、新建任务、开启配图方案人工审阅、调整 provider/caption、确认配图方案、进入编辑器、AI 优化段落、接受建议保存新版本、素材“换一张”并刷新素材列表。
+  - 验收任务 `run_2d75e61df61546338b64d212509f9d41` 已进入 `completed`，请求体包含 `asset_plan_review=true`，浏览器 console error 为空。
+  - 验收截图和摘要保存在 `output/playwright/human-ai-collaboration/`：`01-asset-plan-review.png`、`02-editor-loaded.png`、`03-assistant-suggestion.png`、`04-assistant-applied.png`、`05-asset-revised.png`、`browser-validation-summary.json`。
+  - 验收过程中补充修复：前端全局注册 `ElSwitch` 和 `ElCheckbox`，确保新建页配图方案审阅开关和工作台 slot 启用复选框可正常渲染；浏览器脚本改为使用项目约定的 `data-test` 选择器定位 AI 编辑和素材调整按钮。
 
 ## 已知限制
 
@@ -217,7 +235,7 @@
 - 当前结构化智能体已支持 schema 语义重试；正文流式输出仍主要依赖模型直接生成 Markdown，尚未做正文级语义重写。
 - SSE 实时模式当前基于数据库轮询，尚未升级为 Redis Stream 阻塞订阅。
 - worker 重启后的 checkpoint 恢复尚未实现，异常时任务会进入 `failed`。
-- 前端编辑器当前以 Markdown 预览为主，Tiptap JSON 的完整保存与局部重写接口后续单独扩展。
+- 前端编辑器当前以 Markdown 预览为主，AI 编辑助手已支持段落级建议和版本保存；Tiptap JSON 的完整双向编辑、差异高亮和复杂 block patch 后续继续增强。
 
 ## 下一步建议
 
@@ -226,4 +244,4 @@
 - 增加任务失败后的“重新生成”或“从失败阶段重试”接口。
 - 将 SSE 实时通道从 DB polling 升级为 Redis Stream。
 - 增加 `AgentExecutionLog` 的管理后台查看页面。
-- 增加文章正文编辑保存、导出 Markdown/HTML 和素材包下载接口。
+- 增加文章正文手动编辑保存、导出 Markdown/HTML、素材包下载、AI 建议差异高亮和版本对比回滚。

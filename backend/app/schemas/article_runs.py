@@ -31,6 +31,7 @@ class ArticleRunCreate(BaseModel):
     expected_length: int = Field(default=3000, ge=500, le=10000)
     visual_preference: list[VisualStrategy] = Field(default_factory=list, max_length=16)
     hitl_mode: HitlMode = "auto"
+    asset_plan_review: bool = False
 
     model_config = ConfigDict(extra="forbid")
 
@@ -87,3 +88,69 @@ class ResumeOutlineRequest(BaseModel):
     feedback: str | None = Field(default=None, max_length=1000)
 
     model_config = ConfigDict(extra="forbid")
+
+
+class ResumeAssetPlanSlot(BaseModel):
+    slot_id: str = Field(..., min_length=1, max_length=120)
+    enabled: bool = True
+    section_id: str = Field(..., min_length=1, max_length=120)
+    target_block_id: str = Field(..., min_length=1, max_length=120)
+    paragraph_index: int = Field(..., ge=0, le=500)
+    anchor_hash: str = Field(..., min_length=1, max_length=120)
+    paragraph_excerpt: str | None = Field(default=None, max_length=1000)
+    visual_intent: str = Field(..., min_length=1, max_length=1000)
+    visual_type: Literal[
+        "real_photo",
+        "generated_image",
+        "diagram",
+        "icon",
+        "chart",
+        "concept_svg",
+        "humor_meme",
+    ]
+    placement_kind: Literal["hero", "inline", "section_end"] = "inline"
+    insertion_rule: Literal["after_paragraph", "after_heading", "after_list", "section_end"] = (
+        "after_paragraph"
+    )
+    search_queries: list[str] = Field(..., min_length=1, max_length=8)
+    generation_prompt: str = Field(..., min_length=1, max_length=2000)
+    negative_prompt: str | None = Field(default=None, max_length=1000)
+    alt_text: str = Field(..., min_length=1, max_length=255)
+    caption: str = Field(..., min_length=1, max_length=500)
+    provider_preference: list[VisualStrategy] = Field(..., min_length=1, max_length=8)
+    aspect_ratio: str = Field(default="16:9", max_length=20)
+    must_include: list[str] = Field(default_factory=list, max_length=12)
+    must_avoid: list[str] = Field(default_factory=list, max_length=12)
+    format_preference: list[str] = Field(default_factory=list, max_length=8)
+    license_policy: str | None = Field(default=None, max_length=120)
+    publish_context: str | None = Field(default=None, max_length=120)
+    match_threshold: int = Field(default=75, ge=0, le=100)
+    priority: int = Field(default=1, ge=1, le=100)
+    intent_tags: list[str] = Field(default_factory=list, max_length=12)
+    risk_level: Literal["low", "medium", "high"] = "low"
+    style_preset: str | None = Field(default=None, max_length=120)
+    provider_constraints: dict[str, Any] = Field(default_factory=dict)
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class ResumeAssetPlanRequest(BaseModel):
+    decision: Literal["approve", "skip"] = "approve"
+    slots: list[ResumeAssetPlanSlot] = Field(default_factory=list, max_length=30)
+    feedback: str | None = Field(default=None, max_length=1000)
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class ReviseAssetPlanRequest(BaseModel):
+    base_plan_id: str | None = Field(default=None, max_length=120)
+    instruction: str = Field(..., min_length=1, max_length=1000)
+    max_slots: int | None = Field(default=None, ge=0, le=30)
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class AssetPlanRevisionResponse(BaseModel):
+    run_id: str
+    asset_plan: dict[str, Any]
+    change_summary: str

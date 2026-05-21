@@ -2,6 +2,7 @@ import { createApp } from 'vue'
 import {
   ElButton,
   ElButtonGroup,
+  ElCheckbox,
   ElCheckboxButton,
   ElCheckboxGroup,
   ElEmpty,
@@ -17,6 +18,7 @@ import {
   ElRadioButton,
   ElRadioGroup,
   ElSelect,
+  ElSwitch,
   ElTable,
   ElTableColumn,
   ElTag,
@@ -34,6 +36,7 @@ const pinia = createPinia()
 const elementComponents = [
   ElButton,
   ElButtonGroup,
+  ElCheckbox,
   ElCheckboxButton,
   ElCheckboxGroup,
   ElEmpty,
@@ -48,6 +51,7 @@ const elementComponents = [
   ElRadioButton,
   ElRadioGroup,
   ElSelect,
+  ElSwitch,
   ElTable,
   ElTableColumn,
   ElTag,
