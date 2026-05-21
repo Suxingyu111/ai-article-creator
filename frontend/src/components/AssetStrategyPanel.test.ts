@@ -73,4 +73,49 @@ describe('AssetStrategyPanel', () => {
     expect(wrapper.text()).toContain('降级链：mermaid → svg')
     expect(wrapper.text()).toContain('流程结构与段落步骤匹配')
   })
+
+  it('shows new provider attribution and quality gate evidence', () => {
+    const wrapper = mount(AssetStrategyPanel, {
+      props: {
+        assets: [
+          {
+            id: 'asset_unsplash',
+            provider: 'unsplash',
+            asset_type: 'image',
+            title: 'AI 创作工作台真实照片',
+            storage_url: '/generated-assets/run_123/unsplash.jpg',
+            metadata: {
+              slot: {
+                section_id: 'section_3',
+                paragraph_index: 1,
+              },
+              provider: {
+                provider: 'unsplash',
+                asset_type: 'image',
+                source_url: 'https://unsplash.com/photos/abc',
+              },
+              storage: {
+                backend: 'local',
+              },
+              attribution: {
+                author_name: 'Unsplash Tester',
+                license_title: 'Unsplash API Terms',
+                attribution_required: true,
+              },
+              quality_gate: {
+                passed: true,
+                score: 87,
+                reasons: ['段落核心实体匹配'],
+              },
+            },
+          },
+        ],
+      },
+    })
+
+    expect(wrapper.text()).toContain('Unsplash 图库 / 图片 / local')
+    expect(wrapper.text()).toContain('署名：Unsplash Tester')
+    expect(wrapper.text()).toContain('质量门 87')
+    expect(wrapper.text()).toContain('段落核心实体匹配')
+  })
 })

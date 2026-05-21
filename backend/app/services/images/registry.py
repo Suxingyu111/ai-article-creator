@@ -6,11 +6,18 @@ from app.core.config import Settings
 from app.services.images.base import ImageSearchService
 from app.services.images.providers import (
     BingMemeImageService,
+    GiphyMemeService,
     IconifyIconService,
+    ImgflipMemeService,
+    LocalMemeTemplateService,
     MermaidDiagramService,
     NanoBananaImageService,
+    OpenAIImageGenerationService,
+    OpenverseImageSearchService,
     PexelsImageSearchService,
+    PixabayImageSearchService,
     SvgConceptDiagramService,
+    UnsplashImageSearchService,
 )
 
 
@@ -43,9 +50,16 @@ def build_default_image_service_registry(
     return ImageServiceRegistry(
         services=[
             PexelsImageSearchService(settings=settings, http_client=http_client),
+            UnsplashImageSearchService(settings=settings, http_client=http_client),
+            PixabayImageSearchService(settings=settings, http_client=http_client),
+            OpenverseImageSearchService(settings=settings, http_client=http_client),
             NanoBananaImageService(settings=settings, http_client=http_client),
+            OpenAIImageGenerationService(settings=settings, http_client=http_client),
             MermaidDiagramService(settings=settings, http_client=http_client),
             IconifyIconService(settings=settings, http_client=http_client),
+            LocalMemeTemplateService(settings=settings, http_client=http_client),
+            ImgflipMemeService(settings=settings, http_client=http_client),
+            GiphyMemeService(settings=settings, http_client=http_client),
             BingMemeImageService(settings=settings, http_client=http_client),
             SvgConceptDiagramService(settings=settings, http_client=http_client),
         ]
@@ -53,6 +67,4 @@ def build_default_image_service_registry(
 
 
 def _normalize_provider(provider: str) -> str:
-    if provider == "giphy":
-        return "bing_meme"
     return provider.strip().lower()

@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import base64
 import io
 import mimetypes
 import re
+import struct
 import subprocess
 import tempfile
+import zlib
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -21,7 +24,7 @@ from app.services.images.base import (
 from app.services.images.rendering import render_provider_svg
 from app.services.images.safety import ensure_public_http_url, escape_svg_text, sanitize_svg
 
-_SUPPORTED_DOWNLOAD_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
+_SUPPORTED_DOWNLOAD_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
 
 
 class BaseImageService:
@@ -261,6 +264,472 @@ class PexelsImageSearchService(BaseImageService):
         )
 
 
+class UnsplashImageSearchService(BaseImageService):
+    provider = "unsplash"
+    asset_type = "image"
+    required_entitlement = "stock_search"
+
+    async def is_available(self, context: ImageServiceContext) -> ServiceAvailability:
+        allowed = await super().is_available(context)
+        if not allowed.available:
+            return allowed
+        if self.settings.asset_provider_mock_mode or self.settings.unsplash_access_key:
+            return ServiceAvailability(available=True)
+        return ServiceAvailability(
+            available=False,
+            reason="unsplash_access_key_missing",
+            required_config="UNSPLASH_ACCESS_KEY",
+        )
+
+    async def collect_candidates(
+        self,
+        *,
+        slot: VisualSlotPlan,
+        context: ImageServiceContext,
+    ) -> list[AssetCandidate]:
+        if self.settings.asset_provider_mock_mode:
+            return [
+                self._candidate(slot=slot).model_copy(
+                    update={
+                        "source_url": "https://unsplash.com/photos/mock",
+                        "license_title": "Unsplash API Terms",
+                        "attribution_required": True,
+                        "attribution_text": "Photo by Unsplash Mock on Unsplash",
+                        "raw_metadata": {
+                            **self._candidate(slot=slot).raw_metadata,
+                            "license_policy": "unsplash_api_terms",
+                            "image_source_url": "mock://unsplash",
+                        },
+                    }
+                )
+            ]
+        async with _client_or_existing(
+            self.http_client,
+            timeout=self.settings.asset_download_timeout_seconds,
+        ) as client:
+            candidates: list[AssetCandidate] = []
+            seen: set[str] = set()
+            for query in _queries(slot):
+                response = await client.get(
+                    f"{self.settings.unsplash_api_base_url.rstrip('/')}/search/photos",
+                    headers={
+                        "Authorization": f"Client-ID {self.settings.unsplash_access_key or ''}",
+                        "Accept-Version": "v1",
+                    },
+                    params={
+                        "query": query,
+                        "orientation": _orientation_for_slot(slot),
+                        "per_page": 12,
+                        "content_filter": self.settings.unsplash_content_filter,
+                    },
+                )
+                response.raise_for_status()
+                for photo in response.json().get("results") or []:
+                    if not isinstance(photo, dict):
+                        continue
+                    urls = photo.get("urls")
+                    links = photo.get("links")
+                    user = photo.get("user")
+                    if not isinstance(urls, dict) or not isinstance(links, dict):
+                        continue
+                    image_url = _first_string(urls, "regular", "full", "raw")
+                    source_url = _string_or_none(links.get("html"))
+                    if image_url is None or source_url is None or source_url in seen:
+                        continue
+                    seen.add(source_url)
+                    author_name, author_url = _author_from_unsplash_user(user)
+                    candidates.append(
+                        AssetCandidate(
+                            candidate_id=f"unsplash_{photo.get('id') or len(candidates) + 1}",
+                            slot_id=slot.slot_id,
+                            provider="unsplash",
+                            asset_type="image",
+                            preview_url=image_url,
+                            source_url=source_url,
+                            source_title=_string_or_none(photo.get("description"))
+                            or _string_or_none(photo.get("alt_description")),
+                            source_alt=_string_or_none(photo.get("alt_description"))
+                            or _string_or_none(photo.get("description")),
+                            author_name=author_name,
+                            author_url=author_url,
+                            width=(
+                                photo.get("width")
+                                if isinstance(photo.get("width"), int)
+                                else None
+                            ),
+                            height=(
+                                photo.get("height")
+                                if isinstance(photo.get("height"), int)
+                                else None
+                            ),
+                            avg_color=_string_or_none(photo.get("color")),
+                            content_type="image/jpeg",
+                            license_title="Unsplash API Terms",
+                            attribution_required=True,
+                            attribution_text=(
+                                f"Photo by {author_name} on Unsplash"
+                                if author_name
+                                else "Photo from Unsplash"
+                            ),
+                            raw_metadata={
+                                "unsplash_photo_id": photo.get("id"),
+                                "download_location": _string_or_none(
+                                    links.get("download_location")
+                                ),
+                                "image_source_url": image_url,
+                                "blur_hash": _string_or_none(photo.get("blur_hash")),
+                                "license_policy": "unsplash_api_terms",
+                                "query": query,
+                                "candidate_count": len(candidates) + 1,
+                            },
+                        )
+                    )
+            if not candidates:
+                raise ValueError("unsplash_no_candidates")
+            return candidates
+
+    async def generate_payload(
+        self,
+        *,
+        slot: VisualSlotPlan,
+        selected: SelectedAssetCandidate,
+        context: ImageServiceContext,
+    ) -> GeneratedAssetPayload:
+        if self.settings.asset_provider_mock_mode:
+            return self._svg_payload(
+                slot=slot,
+                selected=selected,
+                label="Unsplash 图库",
+                variant="photo",
+                metadata=_attribution_metadata(
+                    provider="unsplash",
+                    source_url=selected.candidate.source_url,
+                    author_name=selected.candidate.author_name,
+                    author_url=selected.candidate.author_url,
+                    license_title="Unsplash API Terms",
+                    license_policy="unsplash_api_terms",
+                    attribution_required=True,
+                    extra={"persistence_status": "mock_unsplash_generated"},
+                ),
+            )
+        image_url = _string_or_none(selected.candidate.raw_metadata.get("image_source_url"))
+        if image_url is None:
+            raise ValueError("unsplash_missing_image_url")
+        ensure_public_http_url(image_url)
+        tracked = False
+        async with _client_or_existing(
+            self.http_client,
+            timeout=self.settings.asset_download_timeout_seconds,
+        ) as client:
+            download_location = _string_or_none(
+                selected.candidate.raw_metadata.get("download_location")
+            )
+            if download_location and self.settings.unsplash_download_tracking_enabled:
+                ensure_public_http_url(download_location)
+                response = await client.get(
+                    download_location,
+                    headers={
+                        "Authorization": f"Client-ID {self.settings.unsplash_access_key or ''}",
+                        "Accept-Version": "v1",
+                    },
+                )
+                response.raise_for_status()
+                tracked = True
+            response = await client.get(image_url)
+            response.raise_for_status()
+            content = response.content
+        content_type = _ensure_downloaded_image_response(
+            response=response,
+            content=content,
+            max_bytes=self.settings.max_asset_bytes,
+        )
+        extension = _extension_from_response(response, image_url)
+        return GeneratedAssetPayload(
+            provider="unsplash",
+            asset_type="image",
+            content=content,
+            content_type=content_type,
+            extension=extension,
+            source_url=selected.candidate.source_url,
+            author_name=selected.candidate.author_name,
+            author_url=selected.candidate.author_url,
+            metadata={
+                **selected.candidate.raw_metadata,
+                **_attribution_metadata(
+                    provider="unsplash",
+                    source_url=selected.candidate.source_url,
+                    author_name=selected.candidate.author_name,
+                    author_url=selected.candidate.author_url,
+                    license_title="Unsplash API Terms",
+                    license_policy="unsplash_api_terms",
+                    attribution_required=True,
+                ),
+                "image_source_url": image_url,
+                "unsplash_download_tracked": tracked,
+                "visual_intent": slot.visual_intent,
+                "selected_candidate_id": selected.candidate.candidate_id,
+                "match_score": selected.assessment.final_score,
+                "selected_reason": selected.assessment.selected_reason,
+                "persistence_status": "unsplash_downloaded",
+            },
+        )
+
+
+class PixabayImageSearchService(BaseImageService):
+    provider = "pixabay"
+    asset_type = "image"
+    required_entitlement = "stock_search"
+
+    async def is_available(self, context: ImageServiceContext) -> ServiceAvailability:
+        allowed = await super().is_available(context)
+        if not allowed.available:
+            return allowed
+        if self.settings.asset_provider_mock_mode or self.settings.pixabay_api_key:
+            return ServiceAvailability(available=True)
+        return ServiceAvailability(
+            available=False,
+            reason="pixabay_api_key_missing",
+            required_config="PIXABAY_API_KEY",
+        )
+
+    async def collect_candidates(
+        self,
+        *,
+        slot: VisualSlotPlan,
+        context: ImageServiceContext,
+    ) -> list[AssetCandidate]:
+        if self.settings.asset_provider_mock_mode:
+            return [self._stock_mock_candidate(slot=slot, license_title="Pixabay Content License")]
+        async with _client_or_existing(
+            self.http_client,
+            timeout=self.settings.asset_download_timeout_seconds,
+        ) as client:
+            candidates: list[AssetCandidate] = []
+            for query in _queries(slot):
+                response = await client.get(
+                    self.settings.pixabay_api_base_url,
+                    params={
+                        "key": self.settings.pixabay_api_key or "",
+                        "q": query,
+                        "image_type": _pixabay_image_type(slot),
+                        "orientation": _orientation_for_slot(slot),
+                        "safesearch": str(self.settings.pixabay_safesearch).lower(),
+                        "per_page": 12,
+                    },
+                )
+                response.raise_for_status()
+                for item in response.json().get("hits") or []:
+                    if not isinstance(item, dict):
+                        continue
+                    image_url = _first_string(item, "largeImageURL", "webformatURL", "previewURL")
+                    source_url = _string_or_none(item.get("pageURL"))
+                    if image_url is None:
+                        continue
+                    candidates.append(
+                        AssetCandidate(
+                            candidate_id=f"pixabay_{item.get('id') or len(candidates) + 1}",
+                            slot_id=slot.slot_id,
+                            provider="pixabay",
+                            asset_type="image",
+                            preview_url=image_url,
+                            source_url=source_url,
+                            source_title=_string_or_none(item.get("tags")),
+                            source_alt=_string_or_none(item.get("tags")),
+                            author_name=_string_or_none(item.get("user")),
+                            width=item.get("imageWidth")
+                            if isinstance(item.get("imageWidth"), int)
+                            else None,
+                            height=item.get("imageHeight")
+                            if isinstance(item.get("imageHeight"), int)
+                            else None,
+                            content_type="image/jpeg",
+                            license_title="Pixabay Content License",
+                            raw_metadata={
+                                "pixabay_image_id": item.get("id"),
+                                "image_source_url": image_url,
+                                "tags": _string_or_none(item.get("tags")),
+                                "license_policy": "pixabay_content_license",
+                                "query": query,
+                                "candidate_count": len(candidates) + 1,
+                            },
+                        )
+                    )
+            if not candidates:
+                raise ValueError("pixabay_no_candidates")
+            return candidates
+
+    async def generate_payload(
+        self,
+        *,
+        slot: VisualSlotPlan,
+        selected: SelectedAssetCandidate,
+        context: ImageServiceContext,
+    ) -> GeneratedAssetPayload:
+        if self.settings.asset_provider_mock_mode:
+            return self._svg_payload(
+                slot=slot,
+                selected=selected,
+                label="Pixabay 图库",
+                variant="photo",
+                metadata=_attribution_metadata(
+                    provider="pixabay",
+                    source_url=selected.candidate.source_url,
+                    author_name=selected.candidate.author_name,
+                    author_url=selected.candidate.author_url,
+                    license_title="Pixabay Content License",
+                    license_policy="pixabay_content_license",
+                    attribution_required=False,
+                    extra={"persistence_status": "mock_pixabay_generated"},
+                ),
+            )
+        return await _download_candidate_image(
+            service=self,
+            slot=slot,
+            selected=selected,
+            provider="pixabay",
+            license_title="Pixabay Content License",
+            license_policy="pixabay_content_license",
+            persistence_status="pixabay_downloaded",
+        )
+
+    def _stock_mock_candidate(self, *, slot: VisualSlotPlan, license_title: str) -> AssetCandidate:
+        candidate = self._candidate(slot=slot)
+        return candidate.model_copy(
+            update={
+                "source_url": f"https://{self.provider}.example.test/mock",
+                "license_title": license_title,
+                "raw_metadata": {
+                    **candidate.raw_metadata,
+                    "license_policy": "pixabay_content_license",
+                    "image_source_url": f"mock://{self.provider}",
+                },
+            }
+        )
+
+
+class OpenverseImageSearchService(BaseImageService):
+    provider = "openverse"
+    asset_type = "image"
+    required_entitlement = "stock_search"
+
+    async def collect_candidates(
+        self,
+        *,
+        slot: VisualSlotPlan,
+        context: ImageServiceContext,
+    ) -> list[AssetCandidate]:
+        if self.settings.asset_provider_mock_mode:
+            candidate = self._candidate(slot=slot)
+            return [
+                candidate.model_copy(
+                    update={
+                        "source_url": "https://openverse.org/image/mock",
+                        "license_title": "CC0",
+                        "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+                        "attribution_required": False,
+                        "raw_metadata": {
+                            **candidate.raw_metadata,
+                            "license": "cc0",
+                            "license_policy": "openverse_cc",
+                            "image_source_url": "mock://openverse",
+                        },
+                    }
+                )
+            ]
+        allowed_licenses = [
+            value.strip()
+            for value in self.settings.openverse_allowed_licenses.split(",")
+            if value.strip()
+        ]
+        async with _client_or_existing(
+            self.http_client,
+            timeout=self.settings.asset_download_timeout_seconds,
+        ) as client:
+            candidates: list[AssetCandidate] = []
+            for query in _queries(slot):
+                response = await client.get(
+                    f"{self.settings.openverse_api_base_url.rstrip('/')}/v1/images/",
+                    params={
+                        "q": query,
+                        "page_size": 12,
+                        "mature": "false",
+                        "license": ",".join(allowed_licenses),
+                    },
+                )
+                response.raise_for_status()
+                for item in response.json().get("results") or []:
+                    if not isinstance(item, dict):
+                        continue
+                    image_url = _string_or_none(item.get("url"))
+                    if image_url is None:
+                        continue
+                    license_title = _string_or_none(item.get("license"))
+                    candidates.append(
+                        AssetCandidate(
+                            candidate_id=f"openverse_{item.get('id') or len(candidates) + 1}",
+                            slot_id=slot.slot_id,
+                            provider="openverse",
+                            asset_type="image",
+                            preview_url=_string_or_none(item.get("thumbnail")) or image_url,
+                            source_url=_string_or_none(item.get("foreign_landing_url")),
+                            source_title=_string_or_none(item.get("title")),
+                            source_alt=_string_or_none(item.get("title")),
+                            author_name=_string_or_none(item.get("creator")),
+                            author_url=_string_or_none(item.get("creator_url")),
+                            license_title=license_title,
+                            license_url=_string_or_none(item.get("license_url")),
+                            attribution_required=license_title not in {"cc0", "pdm"},
+                            raw_metadata={
+                                "openverse_id": item.get("id"),
+                                "source": _string_or_none(item.get("source")),
+                                "license": license_title,
+                                "license_policy": "openverse_cc",
+                                "image_source_url": image_url,
+                                "query": query,
+                                "candidate_count": len(candidates) + 1,
+                            },
+                        )
+                    )
+            if not candidates:
+                raise ValueError("openverse_no_candidates")
+            return candidates
+
+    async def generate_payload(
+        self,
+        *,
+        slot: VisualSlotPlan,
+        selected: SelectedAssetCandidate,
+        context: ImageServiceContext,
+    ) -> GeneratedAssetPayload:
+        if self.settings.asset_provider_mock_mode:
+            return self._svg_payload(
+                slot=slot,
+                selected=selected,
+                label="Openverse 开放素材",
+                variant="photo",
+                metadata=_attribution_metadata(
+                    provider="openverse",
+                    source_url=selected.candidate.source_url,
+                    author_name=selected.candidate.author_name,
+                    author_url=selected.candidate.author_url,
+                    license_title=selected.candidate.license_title or "CC0",
+                    license_url=selected.candidate.license_url,
+                    license_policy="openverse_cc",
+                    attribution_required=selected.candidate.attribution_required,
+                    extra={"persistence_status": "mock_openverse_generated"},
+                ),
+            )
+        return await _download_candidate_image(
+            service=self,
+            slot=slot,
+            selected=selected,
+            provider="openverse",
+            license_title=selected.candidate.license_title,
+            license_policy="openverse_cc",
+            persistence_status="openverse_downloaded",
+        )
+
+
 class NanoBananaImageService(BaseImageService):
     provider = "nano_banana"
     asset_type = "image"
@@ -356,6 +825,136 @@ class NanoBananaImageService(BaseImageService):
         raise ValueError("gemini_no_image_data")
 
 
+class OpenAIImageGenerationService(BaseImageService):
+    provider = "openai_image"
+    asset_type = "image"
+    required_entitlement = "ai_image_generation"
+
+    async def is_available(self, context: ImageServiceContext) -> ServiceAvailability:
+        allowed = await super().is_available(context)
+        if not allowed.available:
+            return allowed
+        if self.settings.asset_provider_mock_mode or self.settings.openai_api_key:
+            return ServiceAvailability(available=True)
+        return ServiceAvailability(
+            available=False,
+            reason="openai_api_key_missing",
+            required_config="OPENAI_API_KEY",
+        )
+
+    async def collect_candidates(
+        self,
+        *,
+        slot: VisualSlotPlan,
+        context: ImageServiceContext,
+    ) -> list[AssetCandidate]:
+        return [
+            self._candidate(slot=slot).model_copy(
+                update={
+                    "content_type": f"image/{self.settings.openai_image_output_format}",
+                    "raw_metadata": {
+                        **self._candidate(slot=slot).raw_metadata,
+                        "model": self.settings.openai_image_model or "gpt-image-1",
+                        "license_policy": "generated_by_openai",
+                    },
+                }
+            )
+        ]
+
+    async def generate_payload(
+        self,
+        *,
+        slot: VisualSlotPlan,
+        selected: SelectedAssetCandidate,
+        context: ImageServiceContext,
+    ) -> GeneratedAssetPayload:
+        model = self.settings.openai_image_model or "gpt-image-1"
+        output_format = _normalized_image_format(self.settings.openai_image_output_format)
+        if self.settings.asset_provider_mock_mode:
+            return self._svg_payload(
+                slot=slot,
+                selected=selected,
+                label="OpenAI Images",
+                variant="concept",
+                metadata={
+                    **_attribution_metadata(
+                        provider="openai_image",
+                        source_url=None,
+                        author_name=None,
+                        author_url=None,
+                        license_title="generated_by_openai",
+                        license_policy="generated_by_openai",
+                        attribution_required=False,
+                    ),
+                    "model": model,
+                    "prompt": slot.generation_prompt,
+                    "output_format": output_format,
+                    "quality": self.settings.openai_image_quality,
+                    "moderation": self.settings.openai_image_moderation,
+                    "persistence_status": "mock_openai_image_generated",
+                },
+            )
+        try:
+            from openai import AsyncOpenAI
+        except ImportError as exc:
+            raise ValueError("openai_not_installed") from exc
+        client = AsyncOpenAI(api_key=self.settings.openai_api_key)
+        response = await client.images.generate(
+            model=model,
+            prompt=slot.generation_prompt,
+            size=_size_for_aspect_ratio(slot.aspect_ratio),
+            quality=self.settings.openai_image_quality,
+            output_format=output_format,
+        )
+        image = response.data[0]
+        if getattr(image, "b64_json", None):
+            content = base64.b64decode(image.b64_json)
+        elif getattr(image, "url", None):
+            async with _client_or_existing(
+                self.http_client,
+                timeout=self.settings.asset_download_timeout_seconds,
+            ) as http_client:
+                download = await http_client.get(image.url)
+                download.raise_for_status()
+                content = download.content
+        else:
+            raise ValueError("openai_image_no_data")
+        _ensure_size(content, self.settings.max_asset_bytes)
+        return GeneratedAssetPayload(
+            provider="openai_image",
+            asset_type="image",
+            content=content,
+            content_type=f"image/{output_format}",
+            extension=f".{output_format.replace('jpeg', 'jpg')}",
+            source_url=None,
+            author_name=None,
+            author_url=None,
+            metadata={
+                **selected.candidate.raw_metadata,
+                **_attribution_metadata(
+                    provider="openai_image",
+                    source_url=None,
+                    author_name=None,
+                    author_url=None,
+                    license_title="generated_by_openai",
+                    license_policy="generated_by_openai",
+                    attribution_required=False,
+                ),
+                "visual_intent": slot.visual_intent,
+                "prompt": slot.generation_prompt,
+                "negative_prompt": slot.negative_prompt,
+                "model": model,
+                "quality": self.settings.openai_image_quality,
+                "output_format": output_format,
+                "moderation": self.settings.openai_image_moderation,
+                "selected_candidate_id": selected.candidate.candidate_id,
+                "match_score": selected.assessment.final_score,
+                "selected_reason": selected.assessment.selected_reason,
+                "persistence_status": "openai_image_generated",
+            },
+        )
+
+
 class MermaidDiagramService(BaseImageService):
     provider = "mermaid"
     asset_type = "diagram"
@@ -377,22 +976,47 @@ class MermaidDiagramService(BaseImageService):
         context: ImageServiceContext,
     ) -> GeneratedAssetPayload:
         source = _mermaid_source_for_slot(slot)
+        render_options = _mermaid_render_options(slot=slot, settings=self.settings)
+        output_format = render_options["output_format"]
         if self.settings.asset_provider_mock_mode:
+            metadata = {
+                "visual_intent": slot.visual_intent,
+                "mermaid_source": source,
+                "diagram_type": "flowchart",
+                "render_options": render_options,
+                "selected_candidate_id": selected.candidate.candidate_id,
+                "match_score": selected.assessment.final_score,
+                "selected_reason": selected.assessment.selected_reason,
+                "persistence_status": "mock_mermaid_rendered",
+            }
+            if output_format != "svg":
+                content = (
+                    _render_mock_png()
+                    if output_format == "png"
+                    else _render_mock_pdf(title="Mermaid mock diagram")
+                )
+                return GeneratedAssetPayload(
+                    provider="mermaid",
+                    asset_type="diagram",
+                    content=content,
+                    content_type=_mermaid_content_type(output_format),
+                    extension=f".{output_format}",
+                    source_url=None,
+                    author_name=None,
+                    author_url=None,
+                    metadata=metadata,
+                )
             return self._svg_payload(
                 slot=slot,
                 selected=selected,
                 label="Mermaid 流程图",
                 variant="diagram",
-                metadata={
-                    "mermaid_source": source,
-                    "diagram_type": "flowchart",
-                    "persistence_status": "mock_mermaid_rendered",
-                },
+                metadata=metadata,
             )
         _validate_mermaid_source(source)
         with tempfile.TemporaryDirectory() as temp_dir:
             input_path = Path(temp_dir) / "diagram.mmd"
-            output_path = Path(temp_dir) / "diagram.svg"
+            output_path = Path(temp_dir) / f"diagram.{output_format}"
             input_path.write_text(source, encoding="utf-8")
             subprocess.run(
                 [
@@ -402,22 +1026,26 @@ class MermaidDiagramService(BaseImageService):
                     "-o",
                     str(output_path),
                     "-t",
-                    "neutral",
+                    render_options["theme"],
                     "-b",
-                    "transparent",
+                    render_options["background"],
                     "-q",
                 ],
                 check=True,
                 timeout=self.settings.mermaid_render_timeout_seconds,
                 capture_output=True,
             )
-            content = sanitize_svg(output_path.read_text(encoding="utf-8")).encode("utf-8")
+            if output_format == "svg":
+                content = sanitize_svg(output_path.read_text(encoding="utf-8")).encode("utf-8")
+            else:
+                content = output_path.read_bytes()
+            _ensure_size(content, self.settings.max_asset_bytes)
         return GeneratedAssetPayload(
             provider="mermaid",
             asset_type="diagram",
             content=content,
-            content_type="image/svg+xml",
-            extension=".svg",
+            content_type=_mermaid_content_type(output_format),
+            extension=f".{output_format}",
             source_url=None,
             author_name=None,
             author_url=None,
@@ -425,6 +1053,7 @@ class MermaidDiagramService(BaseImageService):
                 "visual_intent": slot.visual_intent,
                 "mermaid_source": source,
                 "diagram_type": "flowchart",
+                "render_options": render_options,
                 "selected_candidate_id": selected.candidate.candidate_id,
                 "match_score": selected.assessment.final_score,
                 "selected_reason": selected.assessment.selected_reason,
@@ -581,6 +1210,371 @@ class IconifyIconService(BaseImageService):
             label="Iconify 图标",
             variant="icon",
             metadata=metadata,
+        )
+
+
+class LocalMemeTemplateService(BaseImageService):
+    provider = "local_meme_template"
+    asset_type = "image"
+    required_entitlement = "meme_search"
+
+    async def collect_candidates(
+        self,
+        *,
+        slot: VisualSlotPlan,
+        context: ImageServiceContext,
+    ) -> list[AssetCandidate]:
+        return [
+            self._candidate(slot=slot).model_copy(
+                update={
+                    "source_url": "local://meme-templates/default",
+                    "source_title": "本地精选表情包模板",
+                    "source_alt": slot.alt_text,
+                    "license_title": "platform_curated_template",
+                    "attribution_required": False,
+                    "risk_flags": [],
+                    "raw_metadata": {
+                        **self._candidate(slot=slot).raw_metadata,
+                        "meme_provider": "local_meme_template",
+                        "template_id": "default_reaction",
+                        "emotion_tags": slot.intent_tags,
+                        "license_policy": "platform_curated_template",
+                    },
+                }
+            )
+        ]
+
+    async def generate_payload(
+        self,
+        *,
+        slot: VisualSlotPlan,
+        selected: SelectedAssetCandidate,
+        context: ImageServiceContext,
+    ) -> GeneratedAssetPayload:
+        return self._svg_payload(
+            slot=slot,
+            selected=selected,
+            label="本地精选表情包",
+            variant="meme",
+            metadata={
+                **_attribution_metadata(
+                    provider="local_meme_template",
+                    source_url=selected.candidate.source_url,
+                    author_name=None,
+                    author_url=None,
+                    license_title="platform_curated_template",
+                    license_policy="platform_curated_template",
+                    attribution_required=False,
+                ),
+                "meme_provider": "local_meme_template",
+                "template_id": selected.candidate.raw_metadata.get("template_id"),
+                "emotion_tags": slot.intent_tags,
+                "ugc_risk_level": "low",
+                "persistence_status": "local_meme_template_rendered",
+            },
+        )
+
+
+class ImgflipMemeService(BaseImageService):
+    provider = "imgflip"
+    asset_type = "image"
+    required_entitlement = "meme_search"
+
+    async def is_available(self, context: ImageServiceContext) -> ServiceAvailability:
+        allowed = await super().is_available(context)
+        if not allowed.available:
+            return allowed
+        if self.settings.asset_provider_mock_mode or (
+            self.settings.imgflip_username and self.settings.imgflip_password
+        ):
+            return ServiceAvailability(available=True)
+        return ServiceAvailability(
+            available=False,
+            reason="imgflip_credentials_missing",
+            required_config="IMGFLIP_USERNAME/IMGFLIP_PASSWORD",
+        )
+
+    async def collect_candidates(
+        self,
+        *,
+        slot: VisualSlotPlan,
+        context: ImageServiceContext,
+    ) -> list[AssetCandidate]:
+        if self.settings.asset_provider_mock_mode:
+            return [
+                self._candidate(slot=slot).model_copy(
+                    update={
+                        "source_url": "https://imgflip.com/memegenerator/mock",
+                        "source_title": "Imgflip meme template",
+                        "license_title": "imgflip_template",
+                        "raw_metadata": {
+                            **self._candidate(slot=slot).raw_metadata,
+                            "meme_provider": "imgflip",
+                            "template_id": "181913649",
+                            "license_policy": "imgflip_api_terms",
+                        },
+                    }
+                )
+            ]
+        async with _client_or_existing(
+            self.http_client,
+            timeout=self.settings.asset_download_timeout_seconds,
+        ) as client:
+            response = await client.get(
+                f"{self.settings.imgflip_api_base_url.rstrip('/')}/get_memes"
+            )
+            response.raise_for_status()
+            memes = response.json().get("data", {}).get("memes")
+        if not isinstance(memes, list) or not memes:
+            raise ValueError("imgflip_no_candidates")
+        candidates: list[AssetCandidate] = []
+        for index, item in enumerate(memes[:12]):
+            if not isinstance(item, dict):
+                continue
+            template_id = _string_or_none(item.get("id"))
+            image_url = _string_or_none(item.get("url"))
+            if not template_id or not image_url:
+                continue
+            candidates.append(
+                AssetCandidate(
+                    candidate_id=f"imgflip_{template_id}",
+                    slot_id=slot.slot_id,
+                    provider="imgflip",
+                    asset_type="image",
+                    preview_url=image_url,
+                    source_url=f"https://imgflip.com/memegenerator/{template_id}",
+                    source_title=_string_or_none(item.get("name")),
+                    source_alt=_string_or_none(item.get("name")),
+                    width=item.get("width") if isinstance(item.get("width"), int) else None,
+                    height=item.get("height") if isinstance(item.get("height"), int) else None,
+                    content_type="image/jpeg",
+                    license_title="imgflip_template",
+                    raw_metadata={
+                        "meme_provider": "imgflip",
+                        "template_id": template_id,
+                        "image_source_url": image_url,
+                        "license_policy": "imgflip_api_terms",
+                        "query": slot.search_queries[0],
+                        "candidate_count": index + 1,
+                    },
+                )
+            )
+        if not candidates:
+            raise ValueError("imgflip_no_valid_candidates")
+        return candidates
+
+    async def generate_payload(
+        self,
+        *,
+        slot: VisualSlotPlan,
+        selected: SelectedAssetCandidate,
+        context: ImageServiceContext,
+    ) -> GeneratedAssetPayload:
+        if self.settings.asset_provider_mock_mode:
+            return self._svg_payload(
+                slot=slot,
+                selected=selected,
+                label="Imgflip 模板",
+                variant="meme",
+                metadata={
+                    **_attribution_metadata(
+                        provider="imgflip",
+                        source_url=selected.candidate.source_url,
+                        author_name=None,
+                        author_url=None,
+                        license_title="imgflip_template",
+                        license_policy="imgflip_api_terms",
+                        attribution_required=False,
+                    ),
+                    "meme_provider": "imgflip",
+                    "template_id": selected.candidate.raw_metadata.get("template_id"),
+                    "ugc_risk_level": "medium",
+                    "persistence_status": "mock_imgflip_generated",
+                },
+            )
+        template_id = _string_or_none(selected.candidate.raw_metadata.get("template_id"))
+        if template_id is None:
+            raise ValueError("imgflip_missing_template_id")
+        async with _client_or_existing(
+            self.http_client,
+            timeout=self.settings.asset_download_timeout_seconds,
+        ) as client:
+            response = await client.post(
+                f"{self.settings.imgflip_api_base_url.rstrip('/')}/caption_image",
+                data={
+                    "template_id": template_id,
+                    "username": self.settings.imgflip_username or "",
+                    "password": self.settings.imgflip_password or "",
+                    "text0": slot.caption[:80],
+                    "text1": slot.visual_intent[:80],
+                },
+            )
+            response.raise_for_status()
+            image_url = _string_or_none(response.json().get("data", {}).get("url"))
+            if image_url is None:
+                raise ValueError("imgflip_no_generated_url")
+            return await _download_candidate_image(
+                service=self,
+                slot=slot,
+                selected=selected.model_copy(
+                    update={
+                        "candidate": selected.candidate.model_copy(
+                            update={
+                                "preview_url": image_url,
+                                "raw_metadata": {
+                                    **selected.candidate.raw_metadata,
+                                    "image_source_url": image_url,
+                                },
+                            }
+                        )
+                    }
+                ),
+                provider="imgflip",
+                license_title="imgflip_template",
+                license_policy="imgflip_api_terms",
+                persistence_status="imgflip_generated",
+            )
+
+
+class GiphyMemeService(BaseImageService):
+    provider = "giphy"
+    asset_type = "image"
+    required_entitlement = "meme_search"
+
+    async def is_available(self, context: ImageServiceContext) -> ServiceAvailability:
+        allowed = await super().is_available(context)
+        if not allowed.available:
+            return allowed
+        if self.settings.asset_provider_mock_mode or self.settings.giphy_api_key:
+            return ServiceAvailability(available=True)
+        return ServiceAvailability(
+            available=False,
+            reason="giphy_api_key_missing",
+            required_config="GIPHY_API_KEY",
+        )
+
+    async def collect_candidates(
+        self,
+        *,
+        slot: VisualSlotPlan,
+        context: ImageServiceContext,
+    ) -> list[AssetCandidate]:
+        if self.settings.asset_provider_mock_mode:
+            return [
+                self._candidate(slot=slot).model_copy(
+                    update={
+                        "source_url": "https://giphy.com/gifs/mock",
+                        "source_title": "GIPHY reaction",
+                        "license_title": "giphy_api_terms",
+                        "safety_labels": ["g"],
+                        "raw_metadata": {
+                            **self._candidate(slot=slot).raw_metadata,
+                            "meme_provider": "giphy",
+                            "rating": "g",
+                            "is_animated": True,
+                            "static_derivative_required": True,
+                            "license_policy": "giphy_api_terms",
+                        },
+                    }
+                )
+            ]
+        query = f"{slot.search_queries[0]} reaction"
+        async with _client_or_existing(
+            self.http_client,
+            timeout=self.settings.asset_download_timeout_seconds,
+        ) as client:
+            response = await client.get(
+                f"{self.settings.giphy_api_base_url.rstrip('/')}/gifs/search",
+                params={
+                    "api_key": self.settings.giphy_api_key or "",
+                    "q": query,
+                    "limit": 12,
+                    "rating": "g",
+                    "lang": "zh",
+                },
+            )
+            response.raise_for_status()
+            items = response.json().get("data")
+        if not isinstance(items, list) or not items:
+            raise ValueError("giphy_no_candidates")
+        candidates: list[AssetCandidate] = []
+        for index, item in enumerate(items):
+            if not isinstance(item, dict):
+                continue
+            images = item.get("images")
+            if not isinstance(images, dict):
+                continue
+            still = _giphy_still_url(images)
+            if still is None:
+                continue
+            candidates.append(
+                AssetCandidate(
+                    candidate_id=f"giphy_{item.get('id') or index + 1}",
+                    slot_id=slot.slot_id,
+                    provider="giphy",
+                    asset_type="image",
+                    preview_url=still,
+                    source_url=_string_or_none(item.get("url")),
+                    source_title=_string_or_none(item.get("title")),
+                    source_alt=_string_or_none(item.get("title")),
+                    author_name=_string_or_none(item.get("username")),
+                    content_type="image/webp",
+                    license_title="giphy_api_terms",
+                    safety_labels=[_string_or_none(item.get("rating")) or "g"],
+                    raw_metadata={
+                        "meme_provider": "giphy",
+                        "giphy_id": item.get("id"),
+                        "rating": _string_or_none(item.get("rating")) or "g",
+                        "image_source_url": still,
+                        "static_derivative_required": True,
+                        "license_policy": "giphy_api_terms",
+                        "query": query,
+                        "candidate_count": len(candidates) + 1,
+                    },
+                )
+            )
+        if not candidates:
+            raise ValueError("giphy_no_valid_candidates")
+        return candidates
+
+    async def generate_payload(
+        self,
+        *,
+        slot: VisualSlotPlan,
+        selected: SelectedAssetCandidate,
+        context: ImageServiceContext,
+    ) -> GeneratedAssetPayload:
+        if self.settings.asset_provider_mock_mode:
+            return self._svg_payload(
+                slot=slot,
+                selected=selected,
+                label="GIPHY",
+                variant="meme",
+                metadata={
+                    **_attribution_metadata(
+                        provider="giphy",
+                        source_url=selected.candidate.source_url,
+                        author_name=selected.candidate.author_name,
+                        author_url=None,
+                        license_title="giphy_api_terms",
+                        license_policy="giphy_api_terms",
+                        attribution_required=False,
+                    ),
+                    "meme_provider": "giphy",
+                    "rating": selected.candidate.raw_metadata.get("rating", "g"),
+                    "static_derivative_required": True,
+                    "ugc_risk_level": "medium",
+                    "persistence_status": "mock_giphy_generated",
+                },
+            )
+        return await _download_candidate_image(
+            service=self,
+            slot=slot,
+            selected=selected,
+            provider="giphy",
+            license_title="giphy_api_terms",
+            license_policy="giphy_api_terms",
+            persistence_status="giphy_downloaded",
         )
 
 
@@ -762,6 +1756,144 @@ class SvgConceptDiagramService(BaseImageService):
         )
 
 
+async def _download_candidate_image(
+    *,
+    service: BaseImageService,
+    slot: VisualSlotPlan,
+    selected: SelectedAssetCandidate,
+    provider: str,
+    license_title: str | None,
+    license_policy: str,
+    persistence_status: str,
+) -> GeneratedAssetPayload:
+    image_url = _string_or_none(selected.candidate.raw_metadata.get("image_source_url"))
+    image_url = image_url or selected.candidate.preview_url
+    if image_url is None:
+        raise ValueError(f"{provider}_missing_image_url")
+    ensure_public_http_url(image_url)
+    async with _client_or_existing(
+        service.http_client,
+        timeout=service.settings.asset_download_timeout_seconds,
+    ) as client:
+        response = await client.get(image_url)
+        response.raise_for_status()
+        content = response.content
+    content_type = _ensure_downloaded_image_response(
+        response=response,
+        content=content,
+        max_bytes=service.settings.max_asset_bytes,
+    )
+    extension = _extension_from_response(response, image_url)
+    return GeneratedAssetPayload(
+        provider=provider,
+        asset_type=service.asset_type,
+        content=content,
+        content_type=content_type,
+        extension=extension,
+        source_url=selected.candidate.source_url,
+        author_name=selected.candidate.author_name,
+        author_url=selected.candidate.author_url,
+        metadata={
+            **selected.candidate.raw_metadata,
+            **_attribution_metadata(
+                provider=provider,
+                source_url=selected.candidate.source_url,
+                author_name=selected.candidate.author_name,
+                author_url=selected.candidate.author_url,
+                license_title=license_title,
+                license_url=selected.candidate.license_url,
+                license_policy=license_policy,
+                attribution_required=selected.candidate.attribution_required,
+            ),
+            "image_source_url": image_url,
+            "visual_intent": slot.visual_intent,
+            "search_queries": slot.search_queries,
+            "selected_candidate_id": selected.candidate.candidate_id,
+            "match_score": selected.assessment.final_score,
+            "selected_reason": selected.assessment.selected_reason,
+            "persistence_status": persistence_status,
+        },
+    )
+
+
+def _attribution_metadata(
+    *,
+    provider: str,
+    source_url: str | None,
+    author_name: str | None,
+    author_url: str | None,
+    license_title: str | None,
+    license_policy: str,
+    attribution_required: bool,
+    license_url: str | None = None,
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    attribution_text = None
+    if attribution_required and author_name:
+        attribution_text = f"{author_name} / {provider}"
+    return {
+        "license_policy": license_policy,
+        "license_title": license_title,
+        "license_url": license_url,
+        "attribution": {
+            "provider": provider,
+            "source_url": source_url,
+            "author_name": author_name,
+            "author_url": author_url,
+            "license_title": license_title,
+            "license_url": license_url,
+            "license_policy": license_policy,
+            "attribution_required": attribution_required,
+            "attribution_text": attribution_text,
+            "verification_status": "trusted_provider",
+        },
+        **(extra or {}),
+    }
+
+
+def _author_from_unsplash_user(user: Any) -> tuple[str | None, str | None]:
+    if not isinstance(user, dict):
+        return None, None
+    links = user.get("links")
+    author_url = _string_or_none(links.get("html")) if isinstance(links, dict) else None
+    return _string_or_none(user.get("name")), author_url
+
+
+def _pixabay_image_type(slot: VisualSlotPlan) -> str:
+    if slot.style_preset and "illustration" in slot.style_preset:
+        return "illustration"
+    if slot.visual_type == "concept_svg":
+        return "vector"
+    return "photo"
+
+
+def _normalized_image_format(value: str) -> str:
+    normalized = value.strip().lower()
+    if normalized in {"jpg", "jpeg"}:
+        return "jpeg"
+    if normalized in {"png", "webp"}:
+        return normalized
+    return "png"
+
+
+def _size_for_aspect_ratio(aspect_ratio: str) -> str:
+    if aspect_ratio in {"1:1", "square"}:
+        return "1024x1024"
+    if aspect_ratio in {"3:4", "4:5", "portrait", "9:16"}:
+        return "1024x1536"
+    return "1536x1024"
+
+
+def _giphy_still_url(images: dict[str, Any]) -> str | None:
+    for key in ("downsized_still", "fixed_width_still", "original_still"):
+        value = images.get(key)
+        if isinstance(value, dict):
+            url = _string_or_none(value.get("url"))
+            if url:
+                return url
+    return None
+
+
 class _client_or_existing:
     def __init__(self, client: httpx.AsyncClient | None, *, timeout: int) -> None:
         self.client = client
@@ -809,6 +1941,81 @@ def _validate_mermaid_source(source: str) -> None:
     blocked = ("<script", "<foreignobject", "javascript:", "click ", "href")
     if any(pattern in lowered for pattern in blocked):
         raise ValueError("mermaid_source_unsafe")
+
+
+def _mermaid_render_options(*, slot: VisualSlotPlan, settings: Settings) -> dict[str, str]:
+    raw = slot.provider_constraints.get("render_options")
+    options = raw if isinstance(raw, dict) else {}
+    publish_context = str(slot.publish_context or options.get("render_for") or "editor")
+    output_format = str(options.get("output_format") or "").strip().lower()
+    if not output_format:
+        output_format = (
+            settings.mermaid_publish_output_format
+            if publish_context == "publish"
+            else settings.mermaid_default_output_format
+        )
+    if output_format not in {"svg", "png", "pdf"}:
+        output_format = "svg"
+    theme = str(options.get("theme") or "neutral")
+    if theme not in {"default", "neutral", "dark", "forest"}:
+        theme = "neutral"
+    background = str(options.get("background") or "transparent")
+    return {
+        "output_format": output_format,
+        "theme": theme,
+        "background": background,
+        "render_for": publish_context,
+    }
+
+
+def _mermaid_content_type(output_format: str) -> str:
+    return {
+        "svg": "image/svg+xml",
+        "png": "image/png",
+        "pdf": "application/pdf",
+    }.get(output_format, "image/svg+xml")
+
+
+def _render_mock_png(*, width: int = 960, height: int = 540) -> bytes:
+    rows: list[bytes] = []
+    for y in range(height):
+        row = bytearray([0])
+        for x in range(width):
+            stripe = 18 if (x // 120 + y // 90) % 2 else 0
+            row.extend((230 - stripe, 242 - stripe, 255))
+        rows.append(bytes(row))
+    raw = b"".join(rows)
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data))
+            + kind
+            + data
+            + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+        )
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(raw, level=9))
+        + chunk(b"IEND", b"")
+    )
+
+
+def _render_mock_pdf(*, title: str) -> bytes:
+    safe_title = title.replace("(", "").replace(")", "")
+    return (
+        b"%PDF-1.4\n"
+        b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
+        b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n"
+        b"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 344] "
+        b"/Contents 4 0 R >> endobj\n"
+        + f"4 0 obj << /Length {55 + len(safe_title)} >> stream\n".encode()
+        + f"BT /F1 18 Tf 72 240 Td ({safe_title}) Tj ET\n".encode()
+        + b"endstream endobj\n"
+        b"trailer << /Root 1 0 R >>\n%%EOF\n"
+    )
 
 
 def _render_icon_card_svg(

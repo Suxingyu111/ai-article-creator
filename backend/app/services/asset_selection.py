@@ -71,7 +71,14 @@ class AssetSelector:
         )
         negative_text = " ".join([slot.negative_prompt or "", " ".join(slot.must_avoid)])
 
-        if candidate.provider in {"svg", "mermaid", "nano_banana", "openai_image"}:
+        if candidate.provider in {
+            "svg",
+            "mermaid",
+            "nano_banana",
+            "openai_image",
+            "iconify",
+            "local_meme_template",
+        }:
             semantic_score = 95
         else:
             semantic_score = _real_image_semantic_score(
@@ -98,7 +105,7 @@ class AssetSelector:
         final_score = max(0, min(100, final_score))
         exact_passed = final_score >= slot.match_threshold and semantic_score >= 45
         real_image_passed = (
-            candidate.provider == "pexels"
+            candidate.provider in {"pexels", "unsplash", "pixabay", "openverse", "giphy", "imgflip"}
             and candidate.asset_type == "image"
             and final_score >= _REAL_IMAGE_MIN_FINAL_SCORE
             and semantic_score >= _REAL_IMAGE_MIN_SEMANTIC_SCORE

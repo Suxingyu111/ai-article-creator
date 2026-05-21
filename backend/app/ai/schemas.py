@@ -109,6 +109,9 @@ class VisualSlotPlan(BaseModel):
     aspect_ratio: str = "16:9"
     must_include: list[str] = Field(default_factory=list)
     must_avoid: list[str] = Field(default_factory=list)
+    format_preference: list[str] = Field(default_factory=list)
+    license_policy: str | None = None
+    publish_context: str | None = None
     match_threshold: int = Field(default=75, ge=0, le=100)
     priority: int
     intent_tags: list[str] = Field(default_factory=list)
@@ -138,6 +141,10 @@ class AssetCandidate(BaseModel):
     content_type: str | None = None
     license_title: str | None = None
     license_url: str | None = None
+    attribution_required: bool = False
+    attribution_text: str | None = None
+    safety_labels: list[str] = Field(default_factory=list)
+    provider_health_snapshot: dict = Field(default_factory=dict)
     provider_score: int | None = Field(default=None, ge=0, le=100)
     risk_flags: list[str] = Field(default_factory=list)
     raw_metadata: dict = Field(default_factory=dict)

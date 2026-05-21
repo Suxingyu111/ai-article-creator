@@ -13,6 +13,7 @@ from app.models.assets import Asset
 from app.models.billing import QuotaBalance, UserEntitlement
 from app.services.asset_selection import AssetSelector
 from app.services.images.base import GeneratedAssetPayload, ImageServiceContext, StoredAsset
+from app.services.images.quality import VisualQualityGate
 from app.services.images.registry import ImageServiceRegistry, build_default_image_service_registry
 from app.services.images.storage import build_asset_storage_service
 from app.services.images.strategy import ImageServiceStrategy
@@ -34,6 +35,7 @@ class VisualAssetOrchestrator:
         self.registry = registry or build_default_image_service_registry(settings=settings)
         self.strategy = ImageServiceStrategy(settings=settings, registry=self.registry)
         self.selector = AssetSelector()
+        self.quality_gate = VisualQualityGate()
         self.storage = build_asset_storage_service(settings)
 
     async def generate_assets(
@@ -109,6 +111,15 @@ class VisualAssetOrchestrator:
                 "skipped_providers": decision.skipped_providers,
             },
         )
+        await self.events.publish(
+            run_id=run.id,
+            event="asset.policy.loaded",
+            data={
+                "slot_id": slot.slot_id,
+                "visual_type": slot.visual_type,
+                "fallback_chain": decision.fallback_chain,
+            },
+        )
 
         failures: list[dict[str, Any]] = []
         for attempt_index, provider in enumerate(decision.fallback_chain, start=1):
@@ -154,6 +165,55 @@ class VisualAssetOrchestrator:
                 )
                 if not selected.assessment.passed:
                     failures.append({"provider": provider, "reason": "low_match_score"})
+                    await self.events.publish(
+                        run_id=run.id,
+                        event="asset.candidate.rejected",
+                        data={
+                            "slot_id": slot.slot_id,
+                            "provider": provider,
+                            "candidate_id": selected.candidate.candidate_id,
+                            "reason": selected.assessment.rejected_reason,
+                        },
+                    )
+                    await self._publish_fallback(
+                        run=run,
+                        slot=slot,
+                        provider=provider,
+                        ranked_next=decision.fallback_chain[attempt_index:],
+                    )
+                    continue
+                quality_result = self.quality_gate.check(
+                    slot=active_slot,
+                    selected=selected,
+                    used_source_urls=used_source_urls,
+                )
+                await self.events.publish(
+                    run_id=run.id,
+                    event="asset.quality.checked",
+                    data={
+                        "slot_id": slot.slot_id,
+                        "provider": provider,
+                        "candidate_id": selected.candidate.candidate_id,
+                        **quality_result.model_dump(),
+                    },
+                )
+                if self.settings.asset_quality_gate_enabled and not quality_result.passed:
+                    failures.append(
+                        {
+                            "provider": provider,
+                            "reason": f"quality_gate_{quality_result.action}",
+                        }
+                    )
+                    await self.events.publish(
+                        run_id=run.id,
+                        event="asset.candidate.rejected",
+                        data={
+                            "slot_id": slot.slot_id,
+                            "provider": provider,
+                            "candidate_id": selected.candidate.candidate_id,
+                            "reason": quality_result.reasons,
+                        },
+                    )
                     await self._publish_fallback(
                         run=run,
                         slot=slot,
@@ -170,6 +230,7 @@ class VisualAssetOrchestrator:
                     run=run,
                     provider=provider,
                 )
+                payload.metadata["quality_gate"] = quality_result.model_dump()
                 asset_id = new_prefixed_id("asset")
                 await self.events.publish(
                     run_id=run.id,
@@ -294,6 +355,8 @@ class VisualAssetOrchestrator:
             "model": payload.metadata.get("model"),
             "mermaid_source": payload.metadata.get("mermaid_source"),
             "diagram_type": payload.metadata.get("diagram_type"),
+            "render_options": payload.metadata.get("render_options"),
+            "output_format": payload.metadata.get("output_format"),
             "icon_id": payload.metadata.get("icon_id"),
             "icon_prefix": payload.metadata.get("icon_prefix"),
             "icon_name": payload.metadata.get("icon_name"),
@@ -340,6 +403,31 @@ class VisualAssetOrchestrator:
             },
             "provider": provider_metadata,
             "storage": stored.metadata,
+            "policy": {
+                "provider_policy_version": "v1",
+                "fallback_policy_version": "v1",
+                "selected_chain": fallback_chain,
+                "failure_aware_actions": failures,
+            },
+            "attribution": payload.metadata.get("attribution")
+            or {
+                "provider": payload.provider,
+                "source_url": payload.source_url,
+                "author_name": payload.author_name,
+                "author_url": payload.author_url,
+                "license_title": payload.metadata.get("license_title"),
+                "license_url": payload.metadata.get("license_url"),
+                "attribution_required": False,
+                "verification_status": "unknown",
+            },
+            "derivatives": {
+                "original": {
+                    "url": stored.storage_url,
+                    "content_type": stored.content_type,
+                    "size_bytes": stored.size_bytes,
+                }
+            },
+            "quality_gate": payload.metadata.get("quality_gate"),
             "safety": {
                 "sanitized": payload.content_type == "image/svg+xml",
                 "risk_flags": payload.metadata.get("risk_flags", []),
@@ -435,6 +523,14 @@ class VisualAssetOrchestrator:
                     "mermaid",
                     "iconify",
                     "meme_search",
+                    "stock_search",
+                    "unsplash_search",
+                    "pixabay_search",
+                    "openverse_search",
+                    "openai_image",
+                    "local_meme_template",
+                    "imgflip",
+                    "giphy",
                     "svg",
                 }
             )

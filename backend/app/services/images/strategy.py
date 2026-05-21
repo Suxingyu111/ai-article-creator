@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import shutil
 from pathlib import Path
@@ -10,22 +11,31 @@ from app.services.images.base import ImageServiceContext, ProviderDecision
 from app.services.images.registry import ImageServiceRegistry
 
 _VISUAL_TYPE_DEFAULTS = {
-    "real_photo": ["pexels", "nano_banana", "svg"],
-    "generated_image": ["nano_banana", "pexels", "svg"],
-    "diagram": ["mermaid", "svg"],
+    "real_photo": ["pexels", "unsplash", "pixabay", "openverse", "openai_image", "svg"],
+    "generated_image": ["nano_banana", "openai_image", "svg"],
+    "diagram": ["mermaid", "svg", "openai_image"],
     "chart": ["mermaid", "svg"],
-    "icon": ["iconify", "svg"],
-    "concept_svg": ["svg", "mermaid", "nano_banana"],
-    "humor_meme": ["bing_meme", "nano_banana"],
+    "icon": ["iconify", "noun_project", "svg"],
+    "concept_svg": ["svg", "mermaid", "openai_image"],
+    "humor_meme": ["local_meme_template", "imgflip", "giphy", "bing_meme", "openai_image"],
 }
+_MEME_PROVIDERS = {"bing_meme", "giphy", "imgflip", "local_meme_template"}
+_MEME_INTENT_TAGS = {"humor", "meme", "emoji", "reaction", "social"}
 
 _COST_TIERS = {
     "pexels": "low",
+    "unsplash": "low",
+    "pixabay": "low",
+    "openverse": "low",
     "mermaid": "low",
     "iconify": "low",
     "svg": "low",
     "bing_meme": "medium",
+    "local_meme_template": "low",
+    "imgflip": "medium",
+    "giphy": "medium",
     "nano_banana": "high",
+    "openai_image": "high",
 }
 
 
@@ -36,12 +46,26 @@ class ImageServiceStrategy:
 
     def decide(self, *, slot: VisualSlotPlan, context: ImageServiceContext) -> ProviderDecision:
         preferred = [_normalize_provider(provider) for provider in slot.provider_preference]
-        default_chain = _VISUAL_TYPE_DEFAULTS.get(slot.visual_type, ["svg"])
-        chain = _dedupe([*default_chain, *preferred])
-        if slot.visual_type == "humor_meme" and "humor" not in slot.intent_tags:
-            chain = [provider for provider in chain if provider != "bing_meme"]
+        default_chain = _chain_for_slot(slot=slot, context=context, settings=self.settings)
+        if _has_configured_fallback_policy(slot=slot, settings=self.settings):
+            chain = _dedupe(default_chain)
+        else:
+            chain = _dedupe([*preferred, *default_chain])
+        if slot.visual_type == "humor_meme" and not _has_meme_intent(
+            slot=slot,
+            preferred=preferred,
+        ):
+            chain = [
+                provider
+                for provider in chain
+                if provider not in _MEME_PROVIDERS
+            ]
         if slot.risk_level == "high":
-            chain = [provider for provider in chain if provider != "bing_meme"]
+            chain = [
+                provider
+                for provider in chain
+                if provider not in _MEME_PROVIDERS
+            ]
         if "svg" not in chain and slot.visual_type != "humor_meme":
             chain.append("svg")
 
@@ -73,7 +97,7 @@ class ImageServiceStrategy:
             fallback_chain=available_chain,
             reason=_reason_for_selection(slot=slot, provider=selected),
             skipped_providers=skipped,
-            cost_tier=_COST_TIERS.get(selected, "low"),
+            cost_tier=_cost_tier_for_provider(provider=selected, settings=self.settings),
             risk_level=slot.risk_level,
         )
 
@@ -84,14 +108,29 @@ def _availability_for_provider(
     settings: Settings,
     context: ImageServiceContext,
 ) -> str | None:
+    provider_policy = _provider_policy(settings).get(provider, {})
+    if provider_policy.get("enabled") is False:
+        return "provider_disabled"
     if settings.asset_provider_mock_mode:
         return None
+    required_configs = provider_policy.get("required_configs")
+    if isinstance(required_configs, list):
+        for config_name in required_configs:
+            if not _settings_value_for_env(settings=settings, env_name=str(config_name)):
+                return f"{config_name}_missing"
     entitlement = {
         "pexels": "pexels_search",
+        "unsplash": "stock_search",
+        "pixabay": "stock_search",
+        "openverse": "stock_search",
         "nano_banana": "nano_banana",
+        "openai_image": "ai_image_generation",
         "mermaid": "mermaid",
         "iconify": "iconify",
         "bing_meme": "meme_search",
+        "local_meme_template": "meme_search",
+        "imgflip": "meme_search",
+        "giphy": "meme_search",
         "svg": None,
     }.get(provider)
     if entitlement and entitlement not in context.entitlements:
@@ -100,17 +139,34 @@ def _availability_for_provider(
         return "PEXELS_API_KEY_missing"
     if provider == "pexels" and context.quota_snapshot.get("stock_search", 1) <= 0:
         return "stock_search_quota_exhausted"
+    if provider == "unsplash" and not settings.unsplash_access_key:
+        return "UNSPLASH_ACCESS_KEY_missing"
+    if provider in {"unsplash", "pixabay", "openverse"} and context.quota_snapshot.get(
+        "stock_search", 1
+    ) <= 0:
+        return "stock_search_quota_exhausted"
+    if provider == "pixabay" and not settings.pixabay_api_key:
+        return "PIXABAY_API_KEY_missing"
     if provider == "nano_banana" and not settings.gemini_api_key:
         return "GEMINI_API_KEY_missing"
     if provider == "nano_banana" and "ai_image_generation" not in context.entitlements:
         return "ai_image_generation_entitlement_missing"
     if provider == "nano_banana" and context.quota_snapshot.get("ai_image_generation", 1) <= 0:
         return "ai_image_generation_quota_exhausted"
+    if provider == "openai_image" and not settings.openai_api_key:
+        return "OPENAI_API_KEY_missing"
+    if provider == "openai_image" and context.quota_snapshot.get("ai_image_generation", 1) <= 0:
+        return "ai_image_generation_quota_exhausted"
     if provider == "mermaid" and not _command_available(settings.mermaid_cli_path):
         return "MERMAID_CLI_unavailable"
     if provider == "bing_meme" and not settings.bing_search_api_key:
         return "BING_SEARCH_API_KEY_missing"
-    if provider == "bing_meme" and context.quota_snapshot.get("meme_search", 1) <= 0:
+    if provider == "giphy" and not settings.giphy_api_key:
+        return "GIPHY_API_KEY_missing"
+    if provider == "imgflip" and (not settings.imgflip_username or not settings.imgflip_password):
+        return "IMGFLIP_CREDENTIALS_missing"
+    meme_providers = {"bing_meme", "giphy", "imgflip", "local_meme_template"}
+    if provider in meme_providers and context.quota_snapshot.get("meme_search", 1) <= 0:
         return "meme_search_quota_exhausted"
     return None
 
@@ -127,9 +183,16 @@ def _command_available(command: str) -> bool:
 def _reason_for_selection(*, slot: VisualSlotPlan, provider: str) -> str:
     reason_map = {
         "pexels": "段落需要真实场景素材，优先使用 Pexels 图库。",
+        "unsplash": "段落需要高质量真实照片，优先使用 Unsplash 图库。",
+        "pixabay": "段落需要通用照片、插画或矢量素材，优先使用 Pixabay。",
+        "openverse": "段落适合开放授权素材，优先使用 Openverse。",
         "nano_banana": "段落需要原创视觉或创意插画，优先使用 Nano Banana 生图。",
+        "openai_image": "段落需要原创视觉或图库兜底，优先使用 OpenAI Images。",
         "mermaid": "段落包含流程、结构或步骤说明，优先使用 Mermaid 图表。",
         "iconify": "段落适合轻量图标增强，优先使用 Iconify。",
+        "local_meme_template": "段落有轻松幽默表达意图，优先使用本地精选表情包模板。",
+        "imgflip": "段落有经典 meme 表达意图，优先使用 Imgflip 模板。",
+        "giphy": "段落有社交化情绪表达意图，优先使用 GIPHY。",
         "bing_meme": "段落有轻松幽默表达意图，优先使用表情包搜索。",
         "svg": "段落适合受控概念示意图或作为低风险 fallback。",
     }
@@ -139,7 +202,7 @@ def _reason_for_selection(*, slot: VisualSlotPlan, provider: str) -> str:
 def _normalize_provider(provider: str) -> str:
     normalized = provider.strip().lower()
     if normalized == "giphy":
-        return "bing_meme"
+        return "giphy"
     return normalized
 
 
@@ -149,3 +212,92 @@ def _dedupe(values: list[str]) -> list[str]:
         if value and value not in result:
             result.append(value)
     return result
+
+
+def _has_meme_intent(*, slot: VisualSlotPlan, preferred: list[str]) -> bool:
+    tag_set = {tag.strip().lower() for tag in slot.intent_tags}
+    return bool(tag_set & _MEME_INTENT_TAGS) or any(
+        provider in _MEME_PROVIDERS for provider in preferred
+    )
+
+
+def _chain_for_slot(
+    *,
+    slot: VisualSlotPlan,
+    context: ImageServiceContext,
+    settings: Settings,
+) -> list[str]:
+    configured = _configured_fallback_policy(settings).get(slot.visual_type)
+    if configured:
+        if slot.risk_level == "high":
+            chain = configured.get("high_risk_chain")
+            if isinstance(chain, list) and chain:
+                return [_normalize_provider(str(provider)) for provider in chain]
+        if context.user_plan == "premium":
+            chain = configured.get("premium_user_chain")
+            if isinstance(chain, list) and chain:
+                return [_normalize_provider(str(provider)) for provider in chain]
+        if context.user_plan == "free":
+            chain = configured.get("free_user_chain")
+            if isinstance(chain, list) and chain:
+                return [_normalize_provider(str(provider)) for provider in chain]
+        chain = configured.get("chain")
+        if isinstance(chain, list) and chain:
+            return [_normalize_provider(str(provider)) for provider in chain]
+    return _VISUAL_TYPE_DEFAULTS.get(slot.visual_type, ["svg"])
+
+
+def _configured_fallback_policy(settings: Settings) -> dict[str, dict]:
+    raw = settings.image_fallback_policy_config
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    return {
+        str(key): value
+        for key, value in parsed.items()
+        if isinstance(value, dict)
+    }
+
+
+def _has_configured_fallback_policy(*, slot: VisualSlotPlan, settings: Settings) -> bool:
+    return slot.visual_type in _configured_fallback_policy(settings)
+
+
+def _provider_policy(settings: Settings) -> dict[str, dict]:
+    raw = settings.image_provider_policy_config
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    if isinstance(parsed, dict) and isinstance(parsed.get("providers"), dict):
+        parsed = parsed["providers"]
+    if not isinstance(parsed, dict):
+        return {}
+    return {str(key): value for key, value in parsed.items() if isinstance(value, dict)}
+
+
+def _settings_value_for_env(*, settings: Settings, env_name: str) -> object:
+    field_name = env_name.lower()
+    aliases = {
+        "unsplash_access_key": "unsplash_access_key",
+        "pixabay_api_key": "pixabay_api_key",
+        "openai_api_key": "openai_api_key",
+        "giphy_api_key": "giphy_api_key",
+        "imgflip_username": "imgflip_username",
+        "imgflip_password": "imgflip_password",
+    }
+    return getattr(settings, aliases.get(field_name, field_name), None)
+
+
+def _cost_tier_for_provider(*, provider: str, settings: Settings) -> str:
+    configured = _provider_policy(settings).get(provider, {}).get("cost_tier")
+    if isinstance(configured, str) and configured:
+        return configured
+    return _COST_TIERS.get(provider, "low")

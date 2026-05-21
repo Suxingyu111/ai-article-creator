@@ -191,10 +191,28 @@
   - 新增并回归 `backend/tests/test_multi_source_image_services.py`，覆盖额度/CLI 降级、Iconify 语义卡片、外部下载 MIME 拦截、COS storage 和分层 metadata。
   - 浏览器验证使用隔离 SQLite 后端、`ARTICLE_GENERATION_DISPATCH_MODE=local`、`ASSET_PROVIDER_MOCK_MODE=true`、`MAX_ASSET_SLOTS_PER_ARTICLE=6`：任务 `run_aac75d72f5d640acb8c63e9f46911434` 成功生成并落库 6 个 provider 素材，分别插入 `section_1` 第 1/2 段、`section_2` 第 1/2 段、`section_3` 第 1/2 段，最终 Markdown 包含 6 个图片标记。
   - 验证截图保存在 `output/playwright/multi-source-images/`，覆盖新建页六类选择、工作台六类素材落库、编辑器正文内联图片三处视图。
+- 2026-05-21 图片来源与降级策略优化补充：
+  - 根据 `docs/design/article-image-source-fallback-optimization-design.md` 完成新增图片来源与策略优化实现。
+  - `ImageServiceStrategy` 支持 `IMAGE_FALLBACK_POLICY_CONFIG`，可按 `visual_type` 配置 `chain`、`high_risk_chain`、`free_user_chain` 和 `premium_user_chain`；配置存在时覆盖模型返回的 provider 偏好。
+  - `ImageServiceStrategy` 支持 `IMAGE_PROVIDER_POLICY_CONFIG` 的 `enabled`、`required_configs` 和 `cost_tier`，用于 provider 启停、配置检查和成本层级记录。
+  - 新增真实图库 provider：`UnsplashImageSearchService`、`PixabayImageSearchService`、`OpenverseImageSearchService`；三者均返回统一候选结构、下载最终选中图片、写入 attribution/license metadata。
+  - 新增 `OpenAIImageGenerationService`，作为原创生图和图库失败后的高质量 fallback，支持模型、质量、输出格式和 moderation metadata。
+  - 新增表情包多源 provider：`LocalMemeTemplateService`、`ImgflipMemeService`、`GiphyMemeService`，并保留 `BingMemeImageService` 作为广义搜索 fallback。
+  - Mermaid provider 支持通过 `provider_constraints.render_options.output_format` 输出 `svg`、`png` 或 `pdf`，并保存 `render_options` metadata。
+  - 新增 `VisualQualityGate`，对最终候选做图文一致性、版权、安全和重复来源检查；`VisualAssetOrchestrator` 新增 `asset.policy.loaded`、`asset.candidate.rejected` 和 `asset.quality.checked` 事件。
+  - `assets.metadata_json` 新增 `policy`、`attribution`、`derivatives` 和 `quality_gate` 分层，保留旧字段兼容前端。
+  - `visual_preference` 扩展为支持 `unsplash`、`pixabay`、`openverse`、`openai_image`、`local_meme_template`、`imgflip`、`giphy` 等更多来源；会员权益将新增图库源统一归入 `stock_search`，表情包源统一归入 `meme_search`。
+  - 前端新建页新增更多配图偏好选项；素材策略面板新增 provider 中文标签、署名、授权和质量门展示。
+  - 新增 `backend/tests/test_image_source_optimization.py`，覆盖配置化 fallback、新 provider mock payload、Unsplash 下载追踪、Mermaid PNG 输出和质量门拒绝逻辑。
+  - 已回归 `backend/.venv/bin/ruff check app tests`、`backend/.venv/bin/python -m pytest`（48 passed）、`npm run test:unit`（13 passed）和 `npm run build`。
+  - 浏览器最终验收使用隔离 SQLite 后端、`ARTICLE_GENERATION_DISPATCH_MODE=local`、`ASSET_PROVIDER_MOCK_MODE=true`、`MAX_ASSET_SLOTS_PER_ARTICLE=13`、`MERMAID_DEFAULT_OUTPUT_FORMAT=png`：任务 `run_f5d7950100bc4a8fb5004dddf0ff9a70` 成功生成并落库 13 个 provider 素材，覆盖 `pexels`、`unsplash`、`pixabay`、`openverse`、`nano_banana`、`openai_image`、`mermaid`、`iconify`、`local_meme_template`、`imgflip`、`giphy`、`bing_meme`、`svg`。
+  - 浏览器验收确认 Mermaid 素材以 `image/png` 和 `.png` 文件落库，素材面板展示 `13 类`、授权/署名信息、质量门分数和 provider 降级链；浏览器 console warning 为空。
+  - 验收截图和摘要保存在 `output/playwright/image-source-optimization/`：`01-new-run-all-provider-options.png`、`02-workspace-all-providers-completed.png`、`03-editor-assets-quality-attribution.png`、`browser-validation-summary.json`。
+  - 验收过程中补充修复：强制补齐用户选择 provider 的槽位覆盖；保留显式 GIPHY/表情包偏好；Iconify、本地表情包模板按受控素材评分；Mermaid mock 模式按 PNG/PDF/SVG 输出真实 MIME 和扩展名；前端 SSE 订阅新增 `asset.policy.loaded`、`asset.candidate.rejected`、`asset.quality.checked`。
 
 ## 已知限制
 
-- 当前已接入 Pexels 候选池、Nano Banana provider、Mermaid provider、Iconify provider、Bing 表情包 provider、SVG 概念图 provider、策略选择器和本地/COS storage 抽象；真实 Gemini、Bing、COS 和 Mermaid CLI 在生产环境仍需要配置对应凭证或运行时依赖。
+- 当前已接入 Pexels、Unsplash、Pixabay、Openverse、Nano Banana、OpenAI Images、Mermaid、Iconify、本地表情包模板、Imgflip、GIPHY、Bing 表情包、SVG 概念图 provider、策略选择器和本地/COS storage 抽象；真实第三方 provider 在生产环境仍需要配置对应凭证或运行时依赖。
 - 当前图片压缩和过期素材清理任务尚未实现。
 - 当前结构化智能体已支持 schema 语义重试；正文流式输出仍主要依赖模型直接生成 Markdown，尚未做正文级语义重写。
 - SSE 实时模式当前基于数据库轮询，尚未升级为 Redis Stream 阻塞订阅。

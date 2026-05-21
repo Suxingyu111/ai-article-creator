@@ -65,7 +65,11 @@ interface ArticleRunCreateRequest {
   target_platform?: string;
   expected_length?: number;
   visual_preference?: Array<
-    "pexels" | "nano_banana" | "mermaid" | "iconify" | "bing_meme" | "giphy" | "svg"
+    "pexels" | "unsplash" | "pixabay" | "openverse" |
+    "nano_banana" | "openai_image" |
+    "mermaid" | "iconify" |
+    "local_meme_template" | "imgflip" | "bing_meme" | "giphy" |
+    "svg"
   >;
   hitl_mode?: HitlMode;
 }
@@ -246,11 +250,14 @@ const source = new EventSource(`/api/articles/runs/${runId}/events?follow=true`,
 | `asset.plan.created` | 配图计划已生成。 |
 | `asset.slot.started` | 某个配图槽开始处理，包含 `slot_id`、`section_id`、`target_block_id` 和 `provider`。 |
 | `asset.strategy.decided` | 多来源配图策略器已完成 provider 决策，包含 `selected_provider`、`fallback_chain` 和 `reason`。 |
+| `asset.policy.loaded` | 当前配图槽已加载 provider/fallback 策略，包含 `visual_type` 和最终 `fallback_chain`。 |
 | `asset.provider.started` | 开始尝试某个 provider，包含 `slot_id`、`provider` 和 `attempt_index`。 |
 | `asset.provider.failed` | 某个 provider 采集、生成或持久化失败，包含 `error_code` 和后续 fallback。 |
 | `asset.provider.fallback` | 当前 provider 失败或低匹配后切换到下一个 provider。 |
 | `asset.candidates.created` | 某个配图槽候选素材已生成，包含 `provider`、`requested_provider` 和 `count`。 |
 | `asset.candidates.scored` | 某个配图槽候选素材已完成匹配评分，包含 `best_score`、`passed` 和 `candidate_id`。 |
+| `asset.candidate.rejected` | 某个候选因低匹配、质量门、版权、安全或重复被拒绝。 |
+| `asset.quality.checked` | 最终候选已完成图文质量门检查，包含 `score`、`passed`、`action` 和拒绝/通过原因。 |
 | `asset.slot.skipped` | 某个配图槽因低匹配、无候选或 provider 失败被跳过。 |
 | `asset.persistence.retried` | 真实图库候选下载失败后，系统已按评分顺序尝试下一个候选，包含 `slot_id`、最终 `selected_candidate_id` 和 `error_count`。 |
 | `asset.storage.started` | 最终素材开始写入统一存储，包含 `provider` 和 `content_type`。 |
@@ -377,13 +384,18 @@ interface ArticleListItem {
 
 - `ASSET_STORAGE_BACKEND=local` 时返回 `/generated-assets/{run_id}/{slot_id}-{provider}-{asset_id}.{ext}`。
 - `ASSET_STORAGE_BACKEND=tencent_cos` 时返回 `COS_PUBLIC_BASE_URL` 或 COS 公网 URL。
-- Pexels、Nano Banana、Mermaid、Iconify、表情包搜索和 SVG 概念图都会先生成最终 payload，再统一写入 storage。
+- Pexels、Unsplash、Pixabay、Openverse、Nano Banana、OpenAI Images、Mermaid、Iconify、本地表情包模板、Imgflip、GIPHY、Bing 表情包搜索和 SVG 概念图都会先生成最终 payload，再统一写入 storage。
 - 系统只上传最终选中的素材，不上传全部候选。
-- Provider 失败、低匹配、下载失败或缺少配置时，会按 `ImageServiceStrategy` 的 `fallback_chain` 尝试下一个 provider。
+- Provider 失败、低匹配、质量门不通过、下载失败或缺少配置时，会按 `ImageServiceStrategy` 的 `fallback_chain` 尝试下一个 provider。
+- `IMAGE_FALLBACK_POLICY_CONFIG` 可按 `visual_type` 配置独立降级链；配置存在时覆盖模型返回的 provider 偏好。
+- `IMAGE_PROVIDER_POLICY_CONFIG` 可控制 provider 启用状态、必需配置和成本层级。
 - `nano_banana` 会在策略层检查 `ai_image_generation` 权益和剩余额度；额度为 0 时自动跳过并 fallback。
+- `openai_image` 使用 `OPENAI_API_KEY` 和 `OPENAI_IMAGE_MODEL`，同样检查 `ai_image_generation` 权益和额度。
 - `mermaid` 在真实模式下会检查 `MERMAID_CLI_PATH` 是否可执行；CLI 不可用时自动跳过并 fallback。
-- 外部下载的 Pexels / 表情包素材必须返回受支持图片 MIME，目前支持 `image/jpeg`、`image/png` 和 `image/webp`；`text/html` 等响应会被拒绝并触发候选重试或 provider fallback。
+- Mermaid 可根据 `provider_constraints.render_options.output_format` 输出 `svg`、`png` 或 `pdf`；未指定时使用 `MERMAID_DEFAULT_OUTPUT_FORMAT`。
+- 外部下载的图库 / 表情包素材必须返回受支持图片 MIME，目前支持 `image/jpeg`、`image/png`、`image/webp` 和 `image/gif`；`text/html` 等响应会被拒绝并触发候选重试或 provider fallback。
 - Iconify 真实模式不会把裸图标直接插入正文，而是先清洗 SVG，再生成带标题、段落意图和来源 metadata 的统一图标卡片 SVG。
+- `metadata.attribution` 保存来源、作者、授权策略和署名要求；`metadata.quality_gate` 保存图文质量门分数、原因和动作；`metadata.derivatives.original` 保存最终入库原始素材。
 
 前端本地开发需要代理 `/generated-assets` 到后端；生产环境需要保证该路径由 API 服务或同域静态服务托管。
 
@@ -453,14 +465,49 @@ interface ArticleListItem {
         "model": null,
         "mermaid_source": "flowchart TD\n    A[输入] --> B[处理]\n    B --> C[输出]\n",
         "diagram_type": "flowchart",
+        "render_options": {
+          "output_format": "png",
+          "theme": "neutral",
+          "background": "transparent",
+          "render_for": "editor"
+        },
         "persistence_status": "mermaid_rendered"
       },
       "storage": {
         "backend": "local",
-        "key": "run_123/asset_slot_1-mermaid-asset_123.svg",
-        "content_type": "image/svg+xml",
+        "key": "run_123/asset_slot_1-mermaid-asset_123.png",
+        "content_type": "image/png",
         "size_bytes": 2048,
         "checksum_sha256": "..."
+      },
+      "policy": {
+        "provider_policy_version": "v1",
+        "fallback_policy_version": "v1",
+        "selected_chain": ["mermaid", "svg"],
+        "failure_aware_actions": []
+      },
+      "attribution": {
+        "provider": "mermaid",
+        "source_url": null,
+        "author_name": null,
+        "author_url": null,
+        "license_title": null,
+        "license_url": null,
+        "attribution_required": false,
+        "verification_status": "unknown"
+      },
+      "derivatives": {
+        "original": {
+          "url": "/generated-assets/run_123/asset_slot_1-mermaid-asset_123.png",
+          "content_type": "image/png",
+          "size_bytes": 2048
+        }
+      },
+      "quality_gate": {
+        "passed": true,
+        "score": 86,
+        "reasons": ["段落核心实体匹配", "授权信息可接受"],
+        "action": "accept"
       },
       "safety": {
         "sanitized": true,
@@ -548,16 +595,41 @@ interface ArticleAsset {
 | `AI_TRANSPORT_MAX_RETRIES` | `1` | SDK 传输层重试次数。 |
 | `AI_SEMANTIC_MAX_RETRIES` | `2` | 结构化语义重试次数预留。 |
 | `ARTICLE_GENERATION_DISPATCH_MODE` | `disabled` | `local` 时由 API 进程后台执行；`arq` 时派发独立 worker。 |
+| `IMAGE_PROVIDER_POLICY_CONFIG` | `null` | JSON provider 策略配置，可控制 provider 启用状态、必需配置和成本层级。 |
+| `IMAGE_FALLBACK_POLICY_CONFIG` | `null` | JSON fallback 策略配置，可按 `visual_type` 指定 `chain`、`high_risk_chain`、`free_user_chain` 和 `premium_user_chain`。 |
 | `PEXELS_API_KEY` | `null` | Pexels API key。配置后 `pexels` 配图槽会搜索真实图库图片。 |
 | `PEXELS_API_BASE_URL` | `https://api.pexels.com` | Pexels API base URL，测试环境可替换为 mock 服务。 |
+| `UNSPLASH_ACCESS_KEY` | `null` | Unsplash API access key。配置后 `unsplash` provider 可用。 |
+| `UNSPLASH_API_BASE_URL` | `https://api.unsplash.com` | Unsplash API base URL。 |
+| `UNSPLASH_CONTENT_FILTER` | `high` | Unsplash 搜索内容过滤等级。 |
+| `UNSPLASH_DOWNLOAD_TRACKING_ENABLED` | `true` | 最终使用 Unsplash 图片时是否触发 `download_location`。 |
+| `PIXABAY_API_KEY` | `null` | Pixabay API key。 |
+| `PIXABAY_API_BASE_URL` | `https://pixabay.com/api/` | Pixabay API base URL。 |
+| `PIXABAY_SAFESEARCH` | `true` | Pixabay 搜索是否启用 safe search。 |
+| `OPENVERSE_API_BASE_URL` | `https://api.openverse.org` | Openverse API base URL。 |
+| `OPENVERSE_CLIENT_ID` / `OPENVERSE_CLIENT_SECRET` | `null` | Openverse 可选认证配置。 |
+| `OPENVERSE_ALLOWED_LICENSES` | `cc0,by,by-sa,pdm` | Openverse 允许自动使用的 license 列表。 |
 | `GEMINI_API_KEY` | `null` | Gemini / Nano Banana 图片生成 API key。 |
 | `GEMINI_IMAGE_MODEL` | `gemini-2.5-flash-image` | Nano Banana 图片模型名，可按 Google 当前可用模型调整。 |
+| `OPENAI_IMAGE_MODEL` | `null` | OpenAI Images provider 使用的模型名；未配置时服务层默认使用当前实现内置图片模型。 |
+| `OPENAI_IMAGE_QUALITY` | `medium` | OpenAI Images 质量配置。 |
+| `OPENAI_IMAGE_OUTPUT_FORMAT` | `png` | OpenAI Images 输出格式，当前支持 `png`、`jpeg`、`webp`。 |
+| `OPENAI_IMAGE_MODERATION` | `auto` | OpenAI Images moderation 策略记录字段。 |
 | `ICONIFY_API_BASE_URL` | `https://api.iconify.design` | Iconify 搜索和 SVG API base URL。 |
 | `BING_IMAGE_SEARCH_ENDPOINT` | `https://api.bing.microsoft.com/v7.0/images/search` | Bing Image Search API endpoint。 |
 | `BING_SEARCH_API_KEY` | `null` | Bing 图片搜索 API key，用于表情包搜索。 |
 | `MERMAID_CLI_PATH` | `mmdc` | Mermaid CLI 命令路径。 |
 | `MERMAID_RENDER_TIMEOUT_SECONDS` | `20` | Mermaid CLI 渲染超时时间。 |
-| `ASSET_PROVIDER_MOCK_MODE` | `false` | 本地验证开关。开启后六种 provider 都生成本地可验证 SVG，不调用外部 API。 |
+| `MERMAID_DEFAULT_OUTPUT_FORMAT` | `svg` | Mermaid 默认输出格式。 |
+| `MERMAID_PUBLISH_OUTPUT_FORMAT` | `png` | 发布场景 Mermaid 默认输出格式。 |
+| `GIPHY_API_KEY` | `null` | GIPHY API key。 |
+| `GIPHY_API_BASE_URL` | `https://api.giphy.com/v1` | GIPHY API base URL。 |
+| `IMGFLIP_API_BASE_URL` | `https://api.imgflip.com` | Imgflip API base URL。 |
+| `IMGFLIP_USERNAME` / `IMGFLIP_PASSWORD` | `null` | Imgflip caption 接口账号配置。 |
+| `LOCAL_MEME_TEMPLATE_DIR` | `backend/assets/meme-templates` | 本地精选表情包模板目录。 |
+| `ASSET_PROVIDER_MOCK_MODE` | `false` | 本地验证开关。开启后 provider 生成本地可验证 SVG，不调用外部 API。 |
+| `ASSET_QUALITY_GATE_ENABLED` | `true` | 是否启用最终图文质量门。 |
+| `ASSET_DERIVATIVES_ENABLED` | `false` | 是否启用素材派生格式生成预留开关。 |
 | `ASSET_STORAGE_BACKEND` | `local` | `local` 或 `tencent_cos`。 |
 | `COS_SECRET_ID` / `COS_SECRET_KEY` | `null` | 腾讯云 COS 凭证。 |
 | `COS_REGION` / `COS_BUCKET` | `null` | 腾讯云 COS 地域和 bucket。 |

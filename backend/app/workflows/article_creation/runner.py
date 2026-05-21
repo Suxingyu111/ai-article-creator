@@ -507,6 +507,7 @@ class ArticleCreationRunner:
             blocks=semantic_blocks,
             selected_title=selected_title,
             preferred_providers=preferred_providers,
+            max_slots=self.settings.max_asset_slots_per_article,
         )
         fallback = {"slots": [slot.model_dump() for slot in fallback_slots]}
         result = await self._complete_schema_json(
@@ -515,7 +516,8 @@ class ArticleCreationRunner:
             messages=_schema_messages(
                 VisualAssetPlan,
                 (
-                    "请为中文长文规划 1-3 个配图槽位。配图必须绑定具体正文段落，"
+                    f"请为中文长文规划 1-{self.settings.max_asset_slots_per_article} 个配图槽位。"
+                    "配图必须绑定具体正文段落，"
                     "不能只根据标题泛泛规划，也不能把所有图片放在文章顶部或尾部。\n"
                     f"文章标题：《{selected_title}》\n"
                     f"大纲：{json.dumps(outline_result.model_dump(), ensure_ascii=False)}\n"
@@ -528,6 +530,12 @@ class ArticleCreationRunner:
             fallback=fallback,
         )
         result = _normalize_visual_asset_plan(result)
+        result = _ensure_preferred_provider_coverage(
+            plan=result,
+            fallback_slots=fallback_slots,
+            preferred_providers=preferred_providers,
+            max_slots=self.settings.max_asset_slots_per_article,
+        )
         await self._log_agent_completed(
             run,
             "asset_analysis_agent",
@@ -771,7 +779,21 @@ def _preferred_asset_providers(run: ArticleRun) -> list[str]:
     if not isinstance(visual_preference, list):
         return ["svg"]
     providers: list[str] = []
-    allowed = ("pexels", "nano_banana", "mermaid", "iconify", "bing_meme", "giphy", "svg")
+    allowed = (
+        "pexels",
+        "unsplash",
+        "pixabay",
+        "openverse",
+        "nano_banana",
+        "openai_image",
+        "mermaid",
+        "iconify",
+        "local_meme_template",
+        "imgflip",
+        "bing_meme",
+        "giphy",
+        "svg",
+    )
     for provider in visual_preference:
         if not isinstance(provider, str):
             continue
@@ -807,9 +829,14 @@ def _fallback_visual_slot(
 ) -> VisualSlotPlan:
     query = _search_query_for_block(selected_title=selected_title, block=block)
     provider_preference = [preferred_provider]
-    if preferred_provider == "bing_meme":
+    if preferred_provider in {"bing_meme", "giphy", "imgflip", "local_meme_template"}:
         provider_preference.append("nano_banana")
-    if "svg" not in provider_preference and preferred_provider != "bing_meme":
+    if "svg" not in provider_preference and preferred_provider not in {
+        "bing_meme",
+        "giphy",
+        "imgflip",
+        "local_meme_template",
+    }:
         provider_preference.append("svg")
     visual_type, intent_tags = _visual_type_for_provider(preferred_provider)
     return VisualSlotPlan(
@@ -843,6 +870,7 @@ def _fallback_visual_slots(
     blocks: list[MarkdownSemanticBlock],
     selected_title: str,
     preferred_providers: list[str],
+    max_slots: int = 6,
 ) -> list[VisualSlotPlan]:
     visual_blocks = [
         block
@@ -850,7 +878,7 @@ def _fallback_visual_slots(
         if block.block_type == "paragraph" and block.paragraph_index is not None
     ] or blocks
     slots: list[VisualSlotPlan] = []
-    for index, provider in enumerate(preferred_providers[:6], start=1):
+    for index, provider in enumerate(preferred_providers[:max_slots], start=1):
         block = visual_blocks[(index - 1) % len(visual_blocks)]
         slots.append(
             _fallback_visual_slot(
@@ -869,6 +897,65 @@ def _normalize_visual_asset_plan(plan: VisualAssetPlan) -> VisualAssetPlan:
     )
 
 
+def _ensure_preferred_provider_coverage(
+    *,
+    plan: VisualAssetPlan,
+    fallback_slots: list[VisualSlotPlan],
+    preferred_providers: list[str],
+    max_slots: int,
+) -> VisualAssetPlan:
+    if max_slots <= 0:
+        return plan.model_copy(update={"slots": []})
+
+    required_providers = preferred_providers[:max_slots]
+    slots = list(plan.slots[:max_slots])
+    covered = {
+        provider
+        for provider in (_primary_provider(slot) for slot in slots)
+        if provider in required_providers
+    }
+    missing = [provider for provider in required_providers if provider not in covered]
+    if not missing:
+        return plan.model_copy(update={"slots": slots})
+
+    fallback_by_provider = {
+        provider: slot
+        for slot in fallback_slots
+        if (provider := _primary_provider(slot)) in missing
+    }
+    replace_indices = _replaceable_slot_indices(slots, required_providers)
+    for provider in missing:
+        replacement = fallback_by_provider.get(provider)
+        if replacement is None:
+            continue
+        if len(slots) < max_slots:
+            slots.append(replacement)
+            continue
+        if replace_indices:
+            slots[replace_indices.pop(0)] = replacement
+
+    return plan.model_copy(update={"slots": slots})
+
+
+def _replaceable_slot_indices(
+    slots: list[VisualSlotPlan],
+    required_providers: list[str],
+) -> list[int]:
+    indices: list[int] = []
+    seen: set[str] = set()
+    for index, slot in enumerate(slots):
+        provider = _primary_provider(slot)
+        if provider not in required_providers or provider in seen:
+            indices.append(index)
+            continue
+        seen.add(provider)
+    return indices
+
+
+def _primary_provider(slot: VisualSlotPlan) -> str:
+    return slot.provider_preference[0] if slot.provider_preference else ""
+
+
 def _normalize_visual_slot(slot: VisualSlotPlan) -> VisualSlotPlan:
     provider_preference: list[str] = []
     for provider in slot.provider_preference:
@@ -877,25 +964,34 @@ def _normalize_visual_slot(slot: VisualSlotPlan) -> VisualSlotPlan:
             provider_preference.append(normalized)
     if not provider_preference:
         provider_preference.append("svg")
-    if "svg" not in provider_preference and provider_preference[0] != "bing_meme":
+    if "svg" not in provider_preference and provider_preference[0] not in {
+        "bing_meme",
+        "giphy",
+        "imgflip",
+        "local_meme_template",
+    }:
         provider_preference.append("svg")
     return slot.model_copy(update={"provider_preference": provider_preference})
 
 
 def _normalize_provider_name(provider: str) -> str:
-    normalized = provider.strip().lower()
-    if normalized == "giphy":
-        return "bing_meme"
-    return normalized
+    return provider.strip().lower()
 
 
 def _visual_type_for_provider(provider: str) -> tuple[str, list[str]]:
     return {
         "pexels": ("real_photo", []),
+        "unsplash": ("real_photo", []),
+        "pixabay": ("real_photo", []),
+        "openverse": ("real_photo", []),
         "nano_banana": ("generated_image", []),
+        "openai_image": ("generated_image", []),
         "mermaid": ("diagram", ["technical", "workflow"]),
         "iconify": ("icon", ["list", "key_points"]),
+        "local_meme_template": ("humor_meme", ["humor", "meme"]),
+        "imgflip": ("humor_meme", ["humor", "meme"]),
         "bing_meme": ("humor_meme", ["humor", "meme"]),
+        "giphy": ("humor_meme", ["humor", "meme"]),
         "svg": ("concept_svg", []),
     }.get(provider, ("concept_svg", []))
 

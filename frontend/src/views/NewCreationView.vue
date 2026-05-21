@@ -24,9 +24,16 @@ const form = reactive<ArticleRunCreateRequest>({
 
 const visualOptions: Array<{ label: string; value: VisualStrategy }> = [
   { label: 'Pexels 图库', value: 'pexels' },
+  { label: 'Unsplash 图库', value: 'unsplash' },
+  { label: 'Pixabay 图库', value: 'pixabay' },
+  { label: 'Openverse 开放素材', value: 'openverse' },
   { label: 'Nano Banana 生图', value: 'nano_banana' },
+  { label: 'OpenAI Images', value: 'openai_image' },
   { label: 'Mermaid 图表', value: 'mermaid' },
   { label: 'Iconify 图标', value: 'iconify' },
+  { label: '本地表情包模板', value: 'local_meme_template' },
+  { label: 'Imgflip 模板', value: 'imgflip' },
+  { label: 'GIPHY 动图', value: 'giphy' },
   { label: '表情包搜索', value: 'bing_meme' },
   { label: 'SVG 概念图', value: 'svg' },
 ]

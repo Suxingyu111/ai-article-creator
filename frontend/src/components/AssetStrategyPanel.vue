@@ -8,10 +8,17 @@ const props = defineProps<{
 
 const strategies = [
   { name: 'Pexels', icon: 'lucide:image', state: '候选 12' },
+  { name: 'Unsplash', icon: 'lucide:camera', state: '照片' },
+  { name: 'Pixabay', icon: 'lucide:images', state: '图库' },
+  { name: 'Openverse', icon: 'lucide:badge-check', state: '开放授权' },
   { name: 'Nano Banana', icon: 'lucide:sparkles', state: '生图' },
+  { name: 'OpenAI Images', icon: 'lucide:wand-sparkles', state: '原创' },
   { name: 'Mermaid', icon: 'lucide:git-branch', state: '流程图 2' },
   { name: 'Iconify', icon: 'lucide:shapes', state: '图标 8' },
-  { name: '表情包搜索', icon: 'lucide:smile-plus', state: '安全搜索' },
+  { name: '本地表情包模板', icon: 'lucide:message-square-text', state: '模板' },
+  { name: 'Imgflip', icon: 'lucide:captions', state: '模板' },
+  { name: 'GIPHY', icon: 'lucide:badge-play', state: '动图' },
+  { name: '表情包搜索', icon: 'lucide:smile-plus', state: '多源' },
   { name: 'SVG 概念图', icon: 'lucide:panel-top', state: '模板 3' },
 ]
 
@@ -19,11 +26,17 @@ const assetItems = computed(() => (props.assets ?? []) as Array<Record<string, u
 
 const providerLabels: Record<string, string> = {
   pexels: 'Pexels 图库',
+  unsplash: 'Unsplash 图库',
+  pixabay: 'Pixabay 图库',
+  openverse: 'Openverse 开放素材',
   nano_banana: 'Nano Banana 生图',
+  openai_image: 'OpenAI Images',
   mermaid: 'Mermaid 图表',
   iconify: 'Iconify 图标',
+  local_meme_template: '本地表情包模板',
+  imgflip: 'Imgflip 模板',
   bing_meme: '表情包搜索',
-  giphy: '表情包搜索',
+  giphy: 'GIPHY 动图',
   svg: 'SVG 概念图',
 }
 
@@ -132,7 +145,24 @@ function assetSource(asset: Record<string, unknown>) {
         : null
   if (sourceUrl) return `来源：${sourceHost(sourceUrl)}`
   if (typeof provider.license_title === 'string') return `授权：${provider.license_title}`
+  const attribution = nestedRecord(metadata, 'attribution')
+  if (typeof attribution.author_name === 'string') return `署名：${attribution.author_name}`
+  if (typeof attribution.license_title === 'string') return `授权：${attribution.license_title}`
   return '来源：系统生成'
+}
+
+function assetAttribution(asset: Record<string, unknown>) {
+  const attribution = nestedRecord(assetMetadata(asset), 'attribution')
+  if (typeof attribution.author_name === 'string') return `署名：${attribution.author_name}`
+  if (typeof attribution.license_title === 'string') return `授权：${attribution.license_title}`
+  return ''
+}
+
+function assetQuality(asset: Record<string, unknown>) {
+  const quality = nestedRecord(assetMetadata(asset), 'quality_gate')
+  if (typeof quality.score !== 'number') return ''
+  const reasons = Array.isArray(quality.reasons) ? quality.reasons.map(String).join('、') : ''
+  return reasons ? `质量门 ${quality.score}：${reasons}` : `质量门 ${quality.score}`
 }
 
 function assetFallback(asset: Record<string, unknown>) {
@@ -180,7 +210,7 @@ function sourceHost(value: string) {
   <section class="panel asset-panel">
     <div class="section-heading">
       <span>配图策略</span>
-      <el-tag effect="plain">6 类</el-tag>
+      <el-tag effect="plain">13 类</el-tag>
     </div>
 
     <div class="asset-grid">
@@ -205,6 +235,8 @@ function sourceHost(value: string) {
           <small class="asset-placement">{{ assetPlacement(asset) }}</small>
           <small class="asset-match">{{ assetMatch(asset) }}</small>
           <small class="asset-source">{{ assetSource(asset) }}</small>
+          <small v-if="assetAttribution(asset)" class="asset-source">{{ assetAttribution(asset) }}</small>
+          <small v-if="assetQuality(asset)" class="asset-match">{{ assetQuality(asset) }}</small>
           <small v-if="assetFallback(asset)" class="asset-fallback">{{ assetFallback(asset) }}</small>
           <p v-if="assetReason(asset)" class="asset-reason">{{ assetReason(asset) }}</p>
         </div>

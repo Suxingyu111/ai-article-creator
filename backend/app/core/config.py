@@ -61,6 +61,56 @@ class Settings(BaseSettings):
         default="https://api.pexels.com",
         validation_alias="PEXELS_API_BASE_URL",
     )
+    image_provider_policy_config: str | None = Field(
+        default=None,
+        validation_alias="IMAGE_PROVIDER_POLICY_CONFIG",
+    )
+    image_fallback_policy_config: str | None = Field(
+        default=None,
+        validation_alias="IMAGE_FALLBACK_POLICY_CONFIG",
+    )
+    unsplash_access_key: str | None = Field(default=None, validation_alias="UNSPLASH_ACCESS_KEY")
+    unsplash_api_base_url: str = Field(
+        default="https://api.unsplash.com",
+        validation_alias="UNSPLASH_API_BASE_URL",
+    )
+    unsplash_content_filter: str = Field(default="high", validation_alias="UNSPLASH_CONTENT_FILTER")
+    unsplash_download_tracking_enabled: bool = Field(
+        default=True,
+        validation_alias="UNSPLASH_DOWNLOAD_TRACKING_ENABLED",
+    )
+    pixabay_api_key: str | None = Field(default=None, validation_alias="PIXABAY_API_KEY")
+    pixabay_api_base_url: str = Field(
+        default="https://pixabay.com/api/",
+        validation_alias="PIXABAY_API_BASE_URL",
+    )
+    pixabay_safesearch: bool = Field(default=True, validation_alias="PIXABAY_SAFESEARCH")
+    openverse_api_base_url: str = Field(
+        default="https://api.openverse.org",
+        validation_alias="OPENVERSE_API_BASE_URL",
+    )
+    openverse_client_id: str | None = Field(
+        default=None,
+        validation_alias="OPENVERSE_CLIENT_ID",
+    )
+    openverse_client_secret: str | None = Field(
+        default=None,
+        validation_alias="OPENVERSE_CLIENT_SECRET",
+    )
+    openverse_allowed_licenses: str = Field(
+        default="cc0,by,by-sa,pdm",
+        validation_alias="OPENVERSE_ALLOWED_LICENSES",
+    )
+    openai_image_model: str | None = Field(default=None, validation_alias="OPENAI_IMAGE_MODEL")
+    openai_image_quality: str = Field(default="medium", validation_alias="OPENAI_IMAGE_QUALITY")
+    openai_image_output_format: str = Field(
+        default="png",
+        validation_alias="OPENAI_IMAGE_OUTPUT_FORMAT",
+    )
+    openai_image_moderation: str = Field(
+        default="auto",
+        validation_alias="OPENAI_IMAGE_MODERATION",
+    )
     iconify_api_base_url: str = Field(
         default="https://api.iconify.design",
         validation_alias="ICONIFY_API_BASE_URL",
@@ -74,6 +124,14 @@ class Settings(BaseSettings):
     mermaid_render_timeout_seconds: int = Field(
         default=20,
         validation_alias="MERMAID_RENDER_TIMEOUT_SECONDS",
+    )
+    mermaid_default_output_format: str = Field(
+        default="svg",
+        validation_alias="MERMAID_DEFAULT_OUTPUT_FORMAT",
+    )
+    mermaid_publish_output_format: str = Field(
+        default="png",
+        validation_alias="MERMAID_PUBLISH_OUTPUT_FORMAT",
     )
     asset_provider_mock_mode: bool = Field(
         default=False,
@@ -95,6 +153,28 @@ class Settings(BaseSettings):
     cos_public_base_url: str | None = Field(default=None, validation_alias="COS_PUBLIC_BASE_URL")
     cos_asset_prefix: str = Field(default="article-assets", validation_alias="COS_ASSET_PREFIX")
     giphy_api_key: str | None = Field(default=None, validation_alias="GIPHY_API_KEY")
+    giphy_api_base_url: str = Field(
+        default="https://api.giphy.com/v1",
+        validation_alias="GIPHY_API_BASE_URL",
+    )
+    imgflip_api_base_url: str = Field(
+        default="https://api.imgflip.com",
+        validation_alias="IMGFLIP_API_BASE_URL",
+    )
+    imgflip_username: str | None = Field(default=None, validation_alias="IMGFLIP_USERNAME")
+    imgflip_password: str | None = Field(default=None, validation_alias="IMGFLIP_PASSWORD")
+    local_meme_template_dir: str = Field(
+        default="backend/assets/meme-templates",
+        validation_alias="LOCAL_MEME_TEMPLATE_DIR",
+    )
+    asset_quality_gate_enabled: bool = Field(
+        default=True,
+        validation_alias="ASSET_QUALITY_GATE_ENABLED",
+    )
+    asset_derivatives_enabled: bool = Field(
+        default=False,
+        validation_alias="ASSET_DERIVATIVES_ENABLED",
+    )
     stripe_secret_key: str | None = Field(default=None, validation_alias="STRIPE_SECRET_KEY")
     stripe_webhook_secret: str | None = Field(
         default=None, validation_alias="STRIPE_WEBHOOK_SECRET"

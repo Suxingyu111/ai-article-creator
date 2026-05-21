@@ -30,8 +30,25 @@ from app.schemas.auth import (
     UserSummary,
 )
 
-FREE_ENTITLEMENTS = ["basic_export", "pexels_search", "mermaid", "iconify", "svg"]
-PRO_ENTITLEMENTS = [*FREE_ENTITLEMENTS, "advanced_export", "meme_search", "giphy"]
+FREE_ENTITLEMENTS = [
+    "basic_export",
+    "stock_search",
+    "pexels_search",
+    "unsplash_search",
+    "pixabay_search",
+    "openverse_search",
+    "mermaid",
+    "iconify",
+    "svg",
+]
+PRO_ENTITLEMENTS = [
+    *FREE_ENTITLEMENTS,
+    "advanced_export",
+    "meme_search",
+    "giphy",
+    "imgflip",
+    "local_meme_template",
+]
 PREMIUM_ENTITLEMENTS = [*PRO_ENTITLEMENTS, "nano_banana", "ai_image_generation", "priority_queue"]
 
 PLAN_ENTITLEMENTS: dict[str, list[str]] = {
@@ -63,12 +80,18 @@ PLAN_QUOTAS: dict[str, dict[str, int]] = {
 
 VISUAL_STRATEGY_ENTITLEMENTS = {
     "pexels": "pexels_search",
+    "unsplash": "stock_search",
+    "pixabay": "stock_search",
+    "openverse": "stock_search",
     "mermaid": "mermaid",
     "iconify": "iconify",
+    "local_meme_template": "meme_search",
+    "imgflip": "meme_search",
     "bing_meme": "meme_search",
     "giphy": "meme_search",
     "svg": "svg",
     "nano_banana": "nano_banana",
+    "openai_image": "ai_image_generation",
 }
 
 
