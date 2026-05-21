@@ -193,7 +193,7 @@ AI 编辑助手、素材调整和实际 provider 生成也已接入 `MembershipP
 - 免费用户默认最多 1 个进行中创作任务，VIP 使用 `VIP_MAX_CONCURRENT_RUNS`。
 - 免费任务使用 `MAX_ASSET_SLOTS_PER_ARTICLE`，VIP 和管理员任务使用 `VIP_MAX_ASSET_SLOTS_PER_ARTICLE`。
 - AI 编辑助手需要 `ai_edit_assistant`。
-- AI 生图和图片编辑需要 `ai_image_generation`。
+- AI 生图和图片编辑需要 `ai_image_generation`；素材 `regenerate` 会按目标 provider 判断，目标为 `svg`、`mermaid`、`iconify` 时不消耗 AI 生图权益。
 
 ## 5. 配置项
 

@@ -1,6 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 
 import ArticleEditorPane from './ArticleEditorPane.vue'
@@ -13,6 +13,10 @@ vi.mock('../api/articles', () => ({
 }))
 
 describe('ArticleEditorPane', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
   function preparePinia(entitlements: string[] = []) {
     const pinia = createPinia()
     setActivePinia(pinia)
@@ -112,6 +116,10 @@ describe('ArticleEditorPane', () => {
       output_mode: 'suggestion',
     })
     expect(wrapper.text()).toContain('真正重要的不是占有更多信息')
+    expect(wrapper.text()).toContain('待确认修改')
+    expect(wrapper.text()).toContain('原文')
+    expect(wrapper.text()).toContain('建议')
+    expect(wrapper.text()).toContain('确认应用并保存新版本')
 
     await wrapper.find('[data-test="assistant-apply"]').trigger('click')
     await flushPromises()
@@ -122,5 +130,59 @@ describe('ArticleEditorPane', () => {
       content_json: expect.objectContaining({ type: 'markdown' }),
     })
     expect(wrapper.text()).toContain('真正重要的不是占有更多信息')
+  })
+
+  it('keeps assistant action buttons clickable and warns before a paragraph is selected', async () => {
+    const pinia = preparePinia(['ai_edit_assistant'])
+    const wrapper = mount(ArticleEditorPane, {
+      props: {
+        articleId: 'article_123',
+        versionId: null,
+        markdown: '真正稀缺的已经不是信息，而是行动能力。',
+      },
+      global: { plugins: [pinia] },
+    })
+
+    expect(wrapper.find('[data-test="assistant-shorten"]').attributes('disabled')).toBeUndefined()
+
+    await wrapper.find('[data-test="assistant-shorten"]').trigger('click')
+    await flushPromises()
+
+    expect(createArticleAssistantAction).not.toHaveBeenCalled()
+  })
+
+  it('lets the user reject an AI suggestion without changing markdown or saving a version', async () => {
+    const pinia = preparePinia(['ai_edit_assistant'])
+    vi.mocked(createArticleAssistantAction).mockResolvedValue({
+      suggestion_id: 'assist_reject',
+      article_id: 'article_123',
+      version_id: null,
+      action: 'shorten',
+      status: 'ready',
+      original_text: '真正稀缺的已经不是信息，而是行动能力。',
+      suggested_text: '重要的是行动能力。',
+      change_summary: '压缩表达。',
+      patch: { operation: 'replace_selection', block_ids: ['block_1'] },
+      risk_flags: [],
+      usage: { model: 'local-assistant-fallback' },
+    })
+    const wrapper = mount(ArticleEditorPane, {
+      props: {
+        articleId: 'article_123',
+        versionId: null,
+        markdown: '真正稀缺的已经不是信息，而是行动能力。',
+      },
+      global: { plugins: [pinia] },
+    })
+
+    await wrapper.find('[data-block-type="paragraph"]').trigger('click')
+    await wrapper.find('[data-test="assistant-shorten"]').trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-test="assistant-reject"]').trigger('click')
+    await flushPromises()
+
+    expect(applyArticleAssistantAction).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('真正稀缺的已经不是信息，而是行动能力。')
+    expect(wrapper.text()).not.toContain('待确认修改')
   })
 })

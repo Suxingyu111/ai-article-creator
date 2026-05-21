@@ -8,6 +8,7 @@ from app.api.deps import CurrentUser
 from app.api.routes.article_runs import get_event_stream_sessionmaker
 from app.core.config import Settings
 from app.core.db import get_session
+from app.core.errors import AppError
 from app.core.identifiers import new_prefixed_id
 from app.main import create_app
 from app.models import Base
@@ -50,6 +51,78 @@ def create_run_payload() -> dict:
         "visual_preference": ["pexels", "mermaid", "iconify"],
         "asset_plan_review": True,
     }
+
+
+def current_user(user_id: str, email: str) -> CurrentUser:
+    return CurrentUser(
+        id=user_id,
+        email=email,
+        role=UserRole.user.value,
+        status=UserStatus.active.value,
+        display_name="创作者",
+        session_id="session_test",
+        csrf_token_hash="csrf_test",
+    )
+
+
+async def create_paused_asset_review_run(tmp_path, *, email: str):
+    engine = create_async_engine(
+        "sqlite+aiosqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+
+    testing_session = async_sessionmaker(engine, expire_on_commit=False)
+    user_id = new_prefixed_id("user")
+    article_id = new_prefixed_id("article")
+    run_id = new_prefixed_id("run")
+
+    async with testing_session() as session:
+        user = User(
+            id=user_id,
+            email=email,
+            password_hash="test",
+            display_name="创作者",
+            role=UserRole.user.value,
+            status=UserStatus.active.value,
+        )
+        article = Article(
+            id=article_id,
+            user_id=user_id,
+            topic="AI 如何改变个人知识管理",
+            status=ArticleStatus.generating.value,
+        )
+        run = ArticleRun(
+            id=run_id,
+            article_id=article_id,
+            user_id=user_id,
+            status=RunStatus.created.value,
+            input_json=create_run_payload(),
+            state_json={},
+        )
+        session.add_all([user, article, run])
+        await session.flush()
+        await AuthService(session=session, settings=Settings()).initialize_plan(
+            user_id=user_id,
+            plan=PlanCode.free.value,
+        )
+        await session.commit()
+
+    async with testing_session() as session:
+        runner = ArticleCreationRunner(
+            session=session,
+            settings=Settings(
+                environment="test",
+                deepseek_api_key=None,
+                generated_assets_dir=str(tmp_path),
+                generated_assets_url_path="/generated-assets",
+            ),
+        )
+        await runner.run(run_id)
+
+    return engine, testing_session, user_id, article_id, run_id
 
 
 @pytest.mark.asyncio
@@ -274,6 +347,78 @@ async def test_resume_asset_plan_saves_adjustments_and_continues_generation(tmp_
 
 
 @pytest.mark.asyncio
+async def test_resume_asset_plan_requires_waiting_state(client) -> None:
+    csrf_token = await register_and_get_csrf(client, email="asset-invalid-state@example.com")
+    create_response = await client.post(
+        "/api/articles/runs",
+        json=create_run_payload(),
+        headers={"X-CSRF-Token": csrf_token},
+    )
+    assert create_response.status_code == 201
+    run_id = create_response.json()["run_id"]
+
+    response = await client.post(
+        f"/api/articles/runs/{run_id}/resume-asset-plan",
+        json={"decision": "skip", "slots": []},
+        headers={"X-CSRF-Token": csrf_token},
+    )
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "invalid_run_state"
+
+
+@pytest.mark.asyncio
+async def test_resume_asset_plan_validates_slots_and_provider_entitlements(tmp_path) -> None:
+    engine, testing_session, user_id, _, run_id = await create_paused_asset_review_run(
+        tmp_path,
+        email="asset-validation@example.com",
+    )
+
+    try:
+        async with testing_session() as session:
+            run = await session.get(ArticleRun, run_id)
+            assert run is not None
+            slot = dict(run.state_json["asset_plan"]["slots"][0])
+            service = ArticleRunService(
+                session=session,
+                current_user=current_user(user_id, "asset-validation@example.com"),
+            )
+
+            too_many_slots = [
+                {**slot, "slot_id": f"{slot['slot_id']}_{index}"}
+                for index in range(6)
+            ]
+            with pytest.raises(AppError) as overflow_error:
+                await service.resume_asset_plan(
+                    run_id,
+                    {"decision": "approve", "slots": too_many_slots},
+                )
+            assert overflow_error.value.status_code == 422
+            assert overflow_error.value.code == "asset_plan_invalid_slot"
+
+            missing_block_slot = {**slot, "target_block_id": "missing_block"}
+            with pytest.raises(AppError) as block_error:
+                await service.resume_asset_plan(
+                    run_id,
+                    {"decision": "approve", "slots": [missing_block_slot]},
+                )
+            assert block_error.value.status_code == 422
+            assert block_error.value.code == "asset_plan_block_not_found"
+
+            forbidden_provider_slot = {**slot, "provider_preference": ["unsplash"]}
+            with pytest.raises(AppError) as provider_error:
+                await service.resume_asset_plan(
+                    run_id,
+                    {"decision": "approve", "slots": [forbidden_provider_slot]},
+                )
+            assert provider_error.value.status_code == 403
+            assert provider_error.value.code == "feature_forbidden"
+            assert provider_error.value.extra["provider"] == "unsplash"
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_article_assistant_suggestion_can_be_applied_as_new_version(client):
     csrf_token = await register_and_get_csrf(client, email="admin@example.com")
     create_response = await client.post(
@@ -326,6 +471,90 @@ async def test_article_assistant_suggestion_can_be_applied_as_new_version(client
     assert applied["version_no"] == 1
     detail_response = await client.get(f"/api/articles/{article_id}")
     assert detail_response.json()["current_version_id"] == applied["version_id"]
+
+
+@pytest.mark.asyncio
+async def test_article_assistant_validates_selection_version_and_apply_conflict(client):
+    csrf_token = await register_and_get_csrf(client, email="admin@example.com")
+    create_response = await client.post(
+        "/api/articles/runs",
+        json={**create_run_payload(), "asset_plan_review": False},
+        headers={"X-CSRF-Token": csrf_token},
+    )
+    assert create_response.status_code == 201
+    article_id = create_response.json()["article_id"]
+
+    empty_selection_response = await client.post(
+        f"/api/articles/{article_id}/assistant-actions",
+        json={
+            "version_id": None,
+            "action": "optimize",
+            "selection": {
+                "text": "   ",
+                "block_ids": ["block_1"],
+                "anchor_hash": "hash_1",
+                "start_offset": 0,
+                "end_offset": 3,
+            },
+            "instruction": "帮我优化这段内容",
+            "output_mode": "suggestion",
+        },
+        headers={"X-CSRF-Token": csrf_token},
+    )
+    assert empty_selection_response.status_code == 422
+    assert empty_selection_response.json()["code"] == "assistant_selection_empty"
+
+    missing_version_response = await client.post(
+        f"/api/articles/{article_id}/assistant-actions",
+        json={
+            "version_id": "version_missing",
+            "action": "optimize",
+            "selection": {
+                "text": "真正稀缺的已经不是信息，而是行动能力。",
+                "block_ids": ["block_1"],
+                "anchor_hash": "hash_1",
+                "start_offset": 0,
+                "end_offset": 20,
+            },
+            "instruction": "帮我优化这段内容",
+            "output_mode": "suggestion",
+        },
+        headers={"X-CSRF-Token": csrf_token},
+    )
+    assert missing_version_response.status_code == 404
+    assert missing_version_response.json()["code"] == "article_version_not_found"
+
+    suggestion_response = await client.post(
+        f"/api/articles/{article_id}/assistant-actions",
+        json={
+            "version_id": None,
+            "action": "optimize",
+            "selection": {
+                "text": "真正稀缺的已经不是信息，而是行动能力。",
+                "block_ids": ["block_1"],
+                "anchor_hash": "hash_1",
+                "start_offset": 0,
+                "end_offset": 20,
+            },
+            "instruction": "帮我优化这段内容",
+            "output_mode": "suggestion",
+        },
+        headers={"X-CSRF-Token": csrf_token},
+    )
+    assert suggestion_response.status_code == 200
+    suggestion = suggestion_response.json()
+
+    conflict_response = await client.post(
+        f"/api/articles/{article_id}/assistant-actions/{suggestion['suggestion_id']}/apply",
+        json={
+            "base_version_id": "version_other",
+            "content_markdown": "用户接受建议后的正文。",
+            "content_json": {"type": "markdown"},
+        },
+        headers={"X-CSRF-Token": csrf_token},
+    )
+    assert conflict_response.status_code == 409
+    assert conflict_response.json()["code"] == "assistant_version_conflict"
 
 
 @pytest.mark.asyncio
@@ -386,9 +615,28 @@ async def test_asset_revision_replaces_assets_and_blocks_stock_image_edit():
                     "caption": "原始图库图片",
                 },
             )
+            svg_asset = Asset(
+                id=new_prefixed_id("asset"),
+                user_id=user.id,
+                article_id=created["article_id"],
+                run_id=created["run_id"],
+                provider="svg",
+                asset_type="svg",
+                title="本地生成图形",
+                prompt="local generated svg",
+                storage_url="/generated-assets/run_test/asset_generated.svg",
+                metadata_json={
+                    "section_id": "section_1",
+                    "target_block_id": "section_1_p2",
+                    "paragraph_index": 2,
+                    "caption": "本地生成图形",
+                },
+            )
             session.add(asset)
+            session.add(svg_asset)
             await session.commit()
             asset_id = asset.id
+            svg_asset_id = svg_asset.id
 
         revise_response = await async_client.post(
             f"/api/assets/{asset_id}/revise",
@@ -410,6 +658,26 @@ async def test_asset_revision_replaces_assets_and_blocks_stock_image_edit():
         assert revision["metadata"]["revision"]["source_asset_id"] == asset_id
         assert revision["metadata"]["revision"]["revision_action"] == "replace_search"
 
+        regenerate_response = await async_client.post(
+            f"/api/assets/{svg_asset_id}/revise",
+            json={
+                "article_id": created["article_id"],
+                "version_id": None,
+                "action": "regenerate",
+                "instruction": "基于当前配图意图重新生成本地图形",
+                "provider_preference": ["svg"],
+                "target_block_id": "section_1_p2",
+                "aspect_ratio": "16:9",
+            },
+            headers={"X-CSRF-Token": csrf_token},
+        )
+        assert regenerate_response.status_code == 200
+        regenerated = regenerate_response.json()
+        assert regenerated["asset_revision_id"].startswith("assetrev_")
+        assert regenerated["asset_id"] != svg_asset_id
+        assert regenerated["metadata"]["revision"]["source_asset_id"] == svg_asset_id
+        assert regenerated["metadata"]["revision"]["revision_action"] == "regenerate"
+
         edit_response = await async_client.post(
             f"/api/assets/{asset_id}/revise",
             json={
@@ -422,5 +690,41 @@ async def test_asset_revision_replaces_assets_and_blocks_stock_image_edit():
         )
         assert edit_response.status_code == 403
         assert edit_response.json()["code"] == "asset_revision_license_restricted"
+
+        move_response = await async_client.post(
+            f"/api/assets/{asset_id}/revise",
+            json={
+                "article_id": created["article_id"],
+                "version_id": None,
+                "action": "move",
+                "instruction": "移动到第二节第三段后",
+                "target_block_id": "section_2_p3",
+                "paragraph_index": 3,
+            },
+            headers={"X-CSRF-Token": csrf_token},
+        )
+        assert move_response.status_code == 200
+        moved = move_response.json()
+        assert moved["status"] == "applied"
+        assert moved["asset_id"] == asset_id
+        assert moved["metadata"]["target_block_id"] == "section_2_p3"
+        assert moved["metadata"]["paragraph_index"] == 3
+
+        detach_response = await async_client.post(
+            f"/api/assets/{asset_id}/revise",
+            json={
+                "article_id": created["article_id"],
+                "version_id": None,
+                "action": "detach",
+                "instruction": "从正文中移除该素材",
+            },
+            headers={"X-CSRF-Token": csrf_token},
+        )
+        assert detach_response.status_code == 200
+        detached = detach_response.json()
+        assert detached["status"] == "applied"
+        assert detached["asset_id"] is None
+        assert detached["metadata"]["detached"] is True
+        assert detached["metadata"]["revision"]["revision_action"] == "detach"
 
     await engine.dispose()

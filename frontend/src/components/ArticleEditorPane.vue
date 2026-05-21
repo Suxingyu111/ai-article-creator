@@ -65,7 +65,7 @@ const assistantAllowed = computed(
     auth.membership?.tier === 'admin',
   ),
 )
-const canUseAssistant = computed(() => Boolean(selectedText.value.trim()) && assistantAllowed.value)
+const assistantPanelVisible = computed(() => Boolean(selectedText.value.trim() || assistant.suggestion))
 
 const editor = useEditor({
   extensions: [
@@ -212,21 +212,20 @@ async function requestAssistant(action: ArticleAssistAction) {
 }
 
 async function applyAssistantSuggestion() {
-  if (!assistant.suggestion) return
+  const suggestion = assistant.suggestion
+  if (!suggestion) return
   const nextMarkdown = replaceFirst(
     localMarkdown.value,
-    assistant.suggestion.original_text,
-    assistant.suggestion.suggested_text,
+    suggestion.original_text,
+    suggestion.suggested_text,
   )
-  localMarkdown.value = nextMarkdown
-  selectedText.value = assistant.suggestion.suggested_text
   if (props.articleId) {
     try {
       const result = await applyArticleAssistantAction(
         props.articleId,
-        assistant.suggestion.suggestion_id,
+        suggestion.suggestion_id,
         {
-          base_version_id: assistant.suggestion.version_id,
+          base_version_id: suggestion.version_id,
           content_markdown: nextMarkdown,
           content_json: {
             type: 'markdown',
@@ -244,7 +243,14 @@ async function applyAssistantSuggestion() {
       return
     }
   }
+  localMarkdown.value = nextMarkdown
+  selectedText.value = suggestion.suggested_text
   assistant.suggestion = null
+}
+
+function rejectAssistantSuggestion() {
+  assistant.suggestion = null
+  ElMessage.info('已放弃本次 AI 修改建议。')
 }
 
 function localSuggestion(action: ArticleAssistAction): ArticleAssistantSuggestion {
@@ -289,7 +295,8 @@ function replaceFirst(source: string, from: string, to: string) {
         type="primary"
         plain
         data-test="assistant-optimize"
-        :disabled="!canUseAssistant || assistant.isLoading"
+        :loading="assistant.isLoading"
+        :disabled="assistant.isLoading || undefined"
         @click="requestAssistant('optimize')"
       >
         优化选中段落
@@ -298,7 +305,8 @@ function replaceFirst(source: string, from: string, to: string) {
         size="small"
         plain
         data-test="assistant-shorten"
-        :disabled="!canUseAssistant || assistant.isLoading"
+        :loading="assistant.isLoading"
+        :disabled="assistant.isLoading || undefined"
         @click="requestAssistant('shorten')"
       >
         压缩
@@ -307,12 +315,58 @@ function replaceFirst(source: string, from: string, to: string) {
         size="small"
         plain
         data-test="assistant-expand"
-        :disabled="!canUseAssistant || assistant.isLoading"
+        :loading="assistant.isLoading"
+        :disabled="assistant.isLoading || undefined"
         @click="requestAssistant('expand')"
       >
         扩写
       </el-button>
     </div>
+
+    <aside
+      v-if="assistantPanelVisible"
+      class="assistant-panel"
+      data-test="assistant-review-panel"
+    >
+      <div class="assistant-panel__header">
+        <strong>{{ assistant.suggestion ? '待确认修改' : 'AI 编辑助手' }}</strong>
+        <small>{{ assistantAllowed ? (selectedText ? `${selectedText.length} 字已选中` : '未选择段落') : 'VIP 权益' }}</small>
+      </div>
+      <el-input
+        v-model="customInstruction"
+        type="textarea"
+        :rows="2"
+        placeholder="可选：补充改写要求"
+      />
+      <div v-if="assistant.suggestion" class="assistant-review">
+        <small>{{ assistant.suggestion.change_summary }}</small>
+        <div class="assistant-compare">
+          <section>
+            <strong>原文</strong>
+            <p>{{ assistant.suggestion.original_text }}</p>
+          </section>
+          <section>
+            <strong>建议</strong>
+            <p>{{ assistant.suggestion.suggested_text }}</p>
+          </section>
+        </div>
+        <p class="assistant-save-note">修改不会自动保存，确认后会保存为新版本。</p>
+        <div class="assistant-actions">
+          <el-button
+            size="small"
+            type="primary"
+            data-test="assistant-apply"
+            @click="applyAssistantSuggestion"
+          >
+            确认应用并保存新版本
+          </el-button>
+          <el-button size="small" data-test="assistant-reject" @click="rejectAssistantSuggestion">
+            放弃建议
+          </el-button>
+        </div>
+      </div>
+      <p v-else class="assistant-save-note">AI 修改会先生成建议，不会自动保存。</p>
+    </aside>
 
     <article v-if="markdownContent" class="rendered-article">
       <template v-for="(block, index) in renderedBlocks" :key="`${block.type}-${index}`">
@@ -339,33 +393,5 @@ function replaceFirst(source: string, from: string, to: string) {
       </template>
     </article>
     <EditorContent v-else :editor="editor" />
-
-    <aside v-if="selectedText || assistant.suggestion" class="assistant-panel">
-      <div class="assistant-panel__header">
-        <strong>AI 编辑助手</strong>
-        <small>{{ assistantAllowed ? (selectedText ? `${selectedText.length} 字` : '未选择段落') : 'VIP 权益' }}</small>
-      </div>
-      <el-input
-        v-model="customInstruction"
-        type="textarea"
-        :rows="2"
-        placeholder="可选：补充改写要求"
-      />
-      <div v-if="assistant.suggestion" class="assistant-suggestion">
-        <small>{{ assistant.suggestion.change_summary }}</small>
-        <p>{{ assistant.suggestion.suggested_text }}</p>
-        <div class="assistant-actions">
-          <el-button
-            size="small"
-            type="primary"
-            data-test="assistant-apply"
-            @click="applyAssistantSuggestion"
-          >
-            接受建议
-          </el-button>
-          <el-button size="small" @click="assistant.suggestion = null">拒绝</el-button>
-        </div>
-      </div>
-    </aside>
   </section>
 </template>

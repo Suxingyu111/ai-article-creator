@@ -185,10 +185,7 @@ class AssetRevisionService:
         membership = MembershipPolicyService(session=self.session, settings=self.settings)
         await membership.ensure_visual_preferences_allowed(user=user, providers=[provider])
         usage_type: str | None = None
-        if (
-            payload.action in {"regenerate", "edit_image"}
-            or provider in AI_IMAGE_REVISION_PROVIDERS
-        ):
+        if payload.action == "edit_image" or provider in AI_IMAGE_REVISION_PROVIDERS:
             await membership.ensure_entitlement_allowed(
                 user=user,
                 entitlement="ai_image_generation",

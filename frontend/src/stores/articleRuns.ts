@@ -146,7 +146,7 @@ export const useArticleRunsStore = defineStore('articleRuns', {
           instruction,
           max_slots: this.assetPlanSlots.length || null,
         })
-        this.assetPlanSlots = result.asset_plan.slots
+        this.assetPlanSlots = normalizeAssetPlanSlots(result.asset_plan.slots)
         return result
       } catch (error) {
         this.error = normalizeError(error)
@@ -298,13 +298,13 @@ export const useArticleRunsStore = defineStore('articleRuns', {
       if (event.event === 'asset.plan.created') {
         const slots = event.data.slots
         if (Array.isArray(slots)) {
-          this.assetPlanSlots = slots as VisualAssetPlanSlot[]
+          this.assetPlanSlots = normalizeAssetPlanSlots(slots as VisualAssetPlanSlot[])
         }
       }
       if (event.event === 'asset.plan.review_required') {
         const slots = event.data.slots
         if (Array.isArray(slots)) {
-          this.assetPlanSlots = slots as VisualAssetPlanSlot[]
+          this.assetPlanSlots = normalizeAssetPlanSlots(slots as VisualAssetPlanSlot[])
         }
       }
       if (event.event === 'run.completed' && this.currentRun) {
@@ -334,6 +334,13 @@ function upsertRun(runs: ArticleRunDetail[], run: ArticleRunDetail) {
   }
 
   runs.unshift(run)
+}
+
+function normalizeAssetPlanSlots(slots: VisualAssetPlanSlot[]) {
+  return slots.map((slot) => ({
+    ...slot,
+    enabled: slot.enabled ?? true,
+  }))
 }
 
 function normalizeError(error: unknown) {

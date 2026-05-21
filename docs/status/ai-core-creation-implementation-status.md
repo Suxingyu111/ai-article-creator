@@ -227,6 +227,27 @@
   - 验收任务 `run_2d75e61df61546338b64d212509f9d41` 已进入 `completed`，请求体包含 `asset_plan_review=true`，浏览器 console error 为空。
   - 验收截图和摘要保存在 `output/playwright/human-ai-collaboration/`：`01-asset-plan-review.png`、`02-editor-loaded.png`、`03-assistant-suggestion.png`、`04-assistant-applied.png`、`05-asset-revised.png`、`browser-validation-summary.json`。
   - 验收过程中补充修复：前端全局注册 `ElSwitch` 和 `ElCheckbox`，确保新建页配图方案审阅开关和工作台 slot 启用复选框可正常渲染；浏览器脚本改为使用项目约定的 `data-test` 选择器定位 AI 编辑和素材调整按钮。
+- 2026-05-22 素材调整按钮回归修复：
+  - 修复普通用户点击素材卡片“重新生成”时，目标 provider 为 `svg` 仍被误判为 `ai_image_generation` VIP 权益的问题；现在只有 `edit_image` 或目标 provider 为 `nano_banana`、`openai_image` 等 AI 生图来源时才要求 AI 生图权益。
+  - 编辑器“移除”素材时会同步从左侧正文预览删除对应 Markdown 图片块和说明文字，避免只从右侧素材列表移除但正文图片仍保留。
+  - 补充后端回归测试覆盖 `regenerate + svg` 对普通用户可用，补充前端工具函数测试覆盖内联图片块移除。
+  - 浏览器使用隔离 SQLite 后端和 Vite 前端完成真实验收：注册普通用户、生成文章、进入编辑器后依次点击“换一张”“重新生成”“移除”，均无错误 toast 和 console error；针对正文内联图片执行“移除”后，正文图片数量从 4 张降为 3 张。
+- 2026-05-22 编辑器导出按钮修复：
+  - 文章编辑页顶部“复制富文本”“导出 Markdown”“素材包”已接入真实点击行为；复制优先写入富文本 HTML 和纯文本，浏览器剪贴板受限时自动选中正文并提示快捷键复制。
+  - `导出 Markdown` 会把当前版本 Markdown 下载为 `.md` 文件；`素材包` 会导出包含文章信息、当前 Markdown 和素材 URL / provider / metadata 的 JSON 清单。
+  - 新增 `frontend/src/views/EditorView.test.ts`，覆盖三个按钮点击后分别触发复制和两个下载流程。
+  - 浏览器使用隔离 SQLite 后端和 Vite 前端完成真实验收：生成文章进入编辑器后依次点击三个按钮，均有有效成功/降级提示，页面 console error 为空；截图保存在 `output/playwright/editor-export-buttons/`。
+- 2026-05-22 配图策略面板交互优化：
+  - 明确“配图策略”区域用于展示系统支持的 13 类图片 provider，并把原本无反馈的卡片升级为 provider 筛选器。
+  - 点击 provider 卡片会高亮当前来源，并只显示该来源在本篇文章中实际生成的素材；点击“全部素材”恢复完整素材列表。
+  - 本篇未使用的 provider 会显示“本篇暂未使用”状态；点击后下方出现解释文案，提示可在新建创作配图偏好或配图方案审阅中选择该来源。
+  - 新增 `AssetStrategyPanel` 组件测试覆盖 provider 筛选、恢复全部和未使用 provider 空状态；浏览器使用隔离 SQLite 后端和 Vite 前端验证点击 Mermaid 后素材列表从 4 张缩为 1 张，点击全部恢复 4 张，点击 Unsplash 显示未使用说明，console error 为空。
+- 2026-05-22 AI 编辑助手确认流优化：
+  - 修复编辑器工具栏“优化选中段落”“压缩”“扩写”在未选中正文时呈现为可见但禁用、用户点击无反馈的问题；现在按钮保持可点击，未选择段落会明确提示“请先选择一段正文”，无 AI 编辑权益时提示 VIP 权益限制。
+  - AI 修改调整为明确的二段式确认流程：点击段落后先显示“AI 修改会先生成建议，不会自动保存”，生成建议后在正文上方展示“待确认修改”面板，并并列展示原文、建议、变更摘要和“确认应用并保存新版本”“放弃建议”操作。
+  - “放弃建议”只关闭当前建议，不创建新版本；“确认应用并保存新版本”才调用后端 apply 接口并更新当前文章版本，后端 apply 失败时不会提前覆盖本地正文预览。
+  - 新增 `ArticleEditorPane` 回归测试，覆盖未选段落点击反馈、待确认面板展示、确认保存和放弃不保存。完整前端回归 `npm run test:unit` 通过 10 个测试文件 / 28 个用例，`npm run build` 通过。
+  - 浏览器使用隔离 SQLite 后端、Vite 前端和 admin 账号完成真实验收：未选段落点击“压缩”触发提示；选中段落后生成待确认建议；点击“放弃建议”后版本数保持 1；再次生成并确认应用后版本数变为 2，正文包含扩写建议，console error 为空。截图与摘要保存在 `output/playwright/assistant-confirmation/`。
 - 2026-05-21 真实全来源文章生成浏览器验收补充：
   - 使用 admin 账号在隔离 SQLite 后端与 Vite 前端中完成真实浏览器验收，前端新建页已勾选 13 个图片来源：Pexels、Unsplash、Pixabay、Openverse、Nano Banana、OpenAI Images、Mermaid、Iconify、本地表情包模板、Imgflip、GIPHY、Bing 表情包和 SVG 概念图。
   - 第三次复测任务 `run_3dd6b47327d6447688bb48e61b52221e` 已完成，生成文章 `article_eefd607b252642629fdaeeacd4253d64`、版本 `version_d999b6da32174994bc32bf6761946458`，正文生成 2944 字符。

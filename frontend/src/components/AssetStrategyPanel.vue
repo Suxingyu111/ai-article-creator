@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { Icon } from '@iconify/vue'
 
 const props = defineProps<{
@@ -11,22 +11,54 @@ const emit = defineEmits<{
 }>()
 
 const strategies = [
-  { name: 'Pexels', icon: 'lucide:image', state: '候选 12' },
-  { name: 'Unsplash', icon: 'lucide:camera', state: '照片' },
-  { name: 'Pixabay', icon: 'lucide:images', state: '图库' },
-  { name: 'Openverse', icon: 'lucide:badge-check', state: '开放授权' },
-  { name: 'Nano Banana', icon: 'lucide:sparkles', state: '生图' },
-  { name: 'OpenAI Images', icon: 'lucide:wand-sparkles', state: '原创' },
-  { name: 'Mermaid', icon: 'lucide:git-branch', state: '流程图 2' },
-  { name: 'Iconify', icon: 'lucide:shapes', state: '图标 8' },
-  { name: '本地表情包模板', icon: 'lucide:message-square-text', state: '模板' },
-  { name: 'Imgflip', icon: 'lucide:captions', state: '模板' },
-  { name: 'GIPHY', icon: 'lucide:badge-play', state: '动图' },
-  { name: '表情包搜索', icon: 'lucide:smile-plus', state: '多源' },
-  { name: 'SVG 概念图', icon: 'lucide:panel-top', state: '模板 3' },
+  { provider: 'pexels', name: 'Pexels', icon: 'lucide:image', state: '图库候选' },
+  { provider: 'unsplash', name: 'Unsplash', icon: 'lucide:camera', state: '照片' },
+  { provider: 'pixabay', name: 'Pixabay', icon: 'lucide:images', state: '图库' },
+  { provider: 'openverse', name: 'Openverse', icon: 'lucide:badge-check', state: '开放授权' },
+  { provider: 'nano_banana', name: 'Nano Banana', icon: 'lucide:sparkles', state: '生图' },
+  { provider: 'openai_image', name: 'OpenAI Images', icon: 'lucide:wand-sparkles', state: '原创' },
+  { provider: 'mermaid', name: 'Mermaid', icon: 'lucide:git-branch', state: '流程图' },
+  { provider: 'iconify', name: 'Iconify', icon: 'lucide:shapes', state: '图标' },
+  { provider: 'local_meme_template', name: '本地表情包模板', icon: 'lucide:message-square-text', state: '模板' },
+  { provider: 'imgflip', name: 'Imgflip', icon: 'lucide:captions', state: '模板' },
+  { provider: 'giphy', name: 'GIPHY', icon: 'lucide:badge-play', state: '动图' },
+  { provider: 'bing_meme', name: '表情包搜索', icon: 'lucide:smile-plus', state: '多源' },
+  { provider: 'svg', name: 'SVG 概念图', icon: 'lucide:panel-top', state: '概念图' },
 ]
 
+const selectedProvider = ref<string | null>(null)
 const assetItems = computed(() => (props.assets ?? []) as Array<Record<string, unknown>>)
+const providerCounts = computed(() => {
+  const counts = new Map<string, number>()
+  for (const asset of assetItems.value) {
+    const provider = assetProvider(asset)
+    counts.set(provider, (counts.get(provider) ?? 0) + 1)
+  }
+  return counts
+})
+const strategyItems = computed(() =>
+  strategies.map((strategy) => {
+    const count = providerCounts.value.get(strategy.provider) ?? 0
+    return {
+      ...strategy,
+      count,
+      displayState: count > 0 ? `本篇 ${count}` : '本篇未使用',
+    }
+  }),
+)
+const selectedStrategy = computed(() =>
+  strategies.find((strategy) => strategy.provider === selectedProvider.value),
+)
+const selectedProviderCount = computed(() =>
+  selectedProvider.value ? (providerCounts.value.get(selectedProvider.value) ?? 0) : assetItems.value.length,
+)
+const selectedProviderLabel = computed(() =>
+  selectedProvider.value ? providerLabel(selectedProvider.value) : '',
+)
+const filteredAssetItems = computed(() => {
+  if (!selectedProvider.value) return assetItems.value
+  return assetItems.value.filter((asset) => assetProvider(asset) === selectedProvider.value)
+})
 
 const providerLabels: Record<string, string> = {
   pexels: 'Pexels 图库',
@@ -62,12 +94,7 @@ function assetMeta(asset: Record<string, unknown>) {
   const metadata = assetMetadata(asset)
   const providerMeta = nestedRecord(metadata, 'provider')
   const storageMeta = nestedRecord(metadata, 'storage')
-  const provider =
-    typeof asset.provider === 'string'
-      ? asset.provider
-      : typeof providerMeta.provider === 'string'
-        ? providerMeta.provider
-        : 'asset'
+  const provider = assetProvider(asset)
   const assetType =
     typeof asset.asset_type === 'string'
       ? asset.asset_type
@@ -184,6 +211,13 @@ function assetImageUrl(asset: Record<string, unknown>) {
   return null
 }
 
+function assetProvider(asset: Record<string, unknown>) {
+  const providerMeta = nestedRecord(assetMetadata(asset), 'provider')
+  if (typeof asset.provider === 'string') return asset.provider
+  if (typeof providerMeta.provider === 'string') return providerMeta.provider
+  return 'asset'
+}
+
 function assetId(asset: Record<string, unknown>) {
   const value = asset.asset_id ?? asset.id
   return typeof value === 'string' ? value : ''
@@ -196,6 +230,14 @@ function emitRevision(
   const id = assetId(asset)
   if (!id) return
   emit('revise', { assetId: id, action })
+}
+
+function selectProvider(provider: string) {
+  selectedProvider.value = selectedProvider.value === provider ? null : provider
+}
+
+function clearProviderFilter() {
+  selectedProvider.value = null
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -228,23 +270,57 @@ function sourceHost(value: string) {
   <section class="panel asset-panel">
     <div class="section-heading">
       <span>配图策略</span>
-      <el-tag effect="plain">13 类</el-tag>
+      <el-tag effect="plain">
+        {{ selectedProvider ? `${selectedStrategy?.name ?? '已筛选'} ${selectedProviderCount}` : `${strategies.length} 类` }}
+      </el-tag>
+    </div>
+
+    <div class="asset-filter-summary">
+      <button
+        type="button"
+        class="asset-filter-all"
+        :class="{ 'is-active': !selectedProvider }"
+        data-test="asset-filter-all"
+        @click="clearProviderFilter"
+      >
+        全部素材
+        <small>{{ assetItems.length }}</small>
+      </button>
+      <span v-if="selectedProvider">
+        当前筛选：{{ selectedStrategy?.name ?? selectedProvider }}，
+        {{ selectedProviderCount ? `共 ${selectedProviderCount} 张` : '本篇暂未使用' }}
+      </span>
+      <span v-else>点击来源卡片可筛选下方素材，查看每张图来自哪个 provider。</span>
     </div>
 
     <div class="asset-grid">
-      <button v-for="strategy in strategies" :key="strategy.name" class="asset-option" type="button">
+      <button
+        v-for="strategy in strategyItems"
+        :key="strategy.provider"
+        class="asset-option"
+        :class="{
+          'is-active': selectedProvider === strategy.provider,
+          'is-unused': strategy.count === 0,
+        }"
+        type="button"
+        :aria-pressed="selectedProvider === strategy.provider"
+        :data-test="`asset-provider-${strategy.provider}`"
+        @click="selectProvider(strategy.provider)"
+      >
         <Icon :icon="strategy.icon" />
         <span>{{ strategy.name }}</span>
-        <small>{{ strategy.state }}</small>
+        <small>{{ strategy.displayState }}</small>
+        <small class="asset-option-kind">{{ strategy.state }}</small>
       </button>
     </div>
 
-    <div v-if="assetItems.length" class="asset-result-list">
+    <div v-if="filteredAssetItems.length" class="asset-result-list">
       <div
-        v-for="asset in assetItems"
+        v-for="asset in filteredAssetItems"
         :key="String(asset.asset_id ?? asset.id)"
         class="asset-result"
         :class="{ 'has-preview': assetImageUrl(asset) }"
+        data-test="asset-result"
       >
         <img v-if="assetImageUrl(asset)" :src="assetImageUrl(asset) ?? ''" :alt="assetLabel(asset)" />
         <div>
@@ -279,5 +355,9 @@ function sourceHost(value: string) {
         </div>
       </div>
     </div>
+    <p v-else-if="selectedProvider" class="asset-empty-state">
+      本篇暂未使用 {{ selectedProviderLabel }}。可以在新建创作的配图偏好或配图方案审阅中选择该来源。
+    </p>
+    <p v-else class="asset-empty-state">暂无生成素材，文章完成后会在这里展示配图来源和匹配证据。</p>
   </section>
 </template>

@@ -833,6 +833,13 @@ interface ArticleAsset {
 | `move` | 更新素材目标段落 metadata。 |
 | `detach` | 标记素材从文章中移除。 |
 
+会员与用量规则：
+
+- `move` 和 `detach` 只更新素材排版/关联状态，不消耗会员权益。
+- `replace_search`、`change_provider` 和 `regenerate` 会按最终目标 provider 校验会员允许范围，并按 provider 记录 `stock_search`、`meme_search` 或 `ai_image_generation` 用量。
+- `regenerate` 目标为 `svg`、`mermaid`、`iconify` 等低成本/本地生成来源时，不需要 `ai_image_generation`；目标为 `nano_banana`、`openai_image` 等 AI 生图来源时才需要 `ai_image_generation`。
+- `edit_image` 属于图片编辑能力，需要 `ai_image_generation`；第三方图库素材仍禁止直接 `edit_image`。
+
 成功响应：
 
 ```json
@@ -858,6 +865,7 @@ interface ArticleAsset {
 - `404 asset_not_found`：素材不存在或无权访问。
 - `404 article_not_found`：文章不存在或无权访问。
 - `403 asset_revision_license_restricted`：第三方图库素材不允许直接 AI 二次编辑，应改用重新搜索替换。
+- `403 feature_forbidden`：当前用户无权使用目标 provider 或目标 AI 生图能力。
 - `422`：请求字段不合法。
 
 ## AI 与素材配置

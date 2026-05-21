@@ -149,4 +149,64 @@ describe('AssetStrategyPanel', () => {
       [{ assetId: 'asset_123', action: 'detach' }],
     ])
   })
+
+  it('filters visible assets by provider strategy card and resets to all assets', async () => {
+    const wrapper = mount(AssetStrategyPanel, {
+      props: {
+        assets: [
+          {
+            id: 'asset_pexels',
+            provider: 'pexels',
+            asset_type: 'image',
+            title: '真实办公照片',
+            storage_url: '/generated-assets/run_123/pexels.jpg',
+            metadata: {},
+          },
+          {
+            id: 'asset_mermaid',
+            provider: 'mermaid',
+            asset_type: 'diagram',
+            title: '流程图',
+            storage_url: '/generated-assets/run_123/mermaid.svg',
+            metadata: {},
+          },
+        ],
+      },
+    })
+
+    expect(wrapper.findAll('[data-test="asset-result"]')).toHaveLength(2)
+
+    await wrapper.find('[data-test="asset-provider-mermaid"]').trigger('click')
+
+    const filteredResults = wrapper.findAll('[data-test="asset-result"]')
+    expect(filteredResults).toHaveLength(1)
+    expect(filteredResults[0].text()).toContain('流程图')
+    expect(wrapper.find('[data-test="asset-provider-mermaid"]').classes()).toContain('is-active')
+
+    await wrapper.find('[data-test="asset-filter-all"]').trigger('click')
+
+    expect(wrapper.findAll('[data-test="asset-result"]')).toHaveLength(2)
+  })
+
+  it('explains when a selected provider has no assets in the current article', async () => {
+    const wrapper = mount(AssetStrategyPanel, {
+      props: {
+        assets: [
+          {
+            id: 'asset_svg',
+            provider: 'svg',
+            asset_type: 'svg',
+            title: 'SVG 概念图',
+            storage_url: '/generated-assets/run_123/svg.svg',
+            metadata: {},
+          },
+        ],
+      },
+    })
+
+    await wrapper.find('[data-test="asset-provider-unsplash"]').trigger('click')
+
+    expect(wrapper.findAll('[data-test="asset-result"]')).toHaveLength(0)
+    expect(wrapper.text()).toContain('本篇暂未使用 Unsplash 图库')
+  })
 })

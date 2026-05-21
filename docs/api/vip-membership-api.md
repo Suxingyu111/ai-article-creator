@@ -545,7 +545,8 @@ POST /api/assets/{asset_id}/detach
 
 - `move` 和 `detach` 属于排版操作，不消耗会员权益。
 - `replace_search` 和 `change_provider` 会校验目标 provider 是否在当前会员允许范围内。
-- `regenerate` 和 `edit_image` 需要 `ai_image_generation` 权益。
+- `regenerate` 会按目标 provider 校验权益和用量：`svg`、`mermaid`、`iconify` 等低成本/本地生成来源不需要 `ai_image_generation`；目标 provider 为 `nano_banana`、`openai_image` 等 AI 生图来源时才需要 `ai_image_generation`。
+- `edit_image` 需要 `ai_image_generation` 权益。
 - 第三方图库素材仍禁止直接 `edit_image`，返回 `asset_revision_license_restricted`。
 - 成功调用图库、AI 生图或表情包 provider 后会写入额度扣减或 VIP/管理员用量记录。
 
