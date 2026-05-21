@@ -1,0 +1,468 @@
+# VIP 会员体系接口文档
+
+## 文档状态
+
+- 状态：Approved
+- 创建日期：2026-05-21
+- 适用范围：会员快照、Stripe Checkout、Stripe Customer Portal、Stripe webhook、管理员会员授权与撤销
+
+## 1. 通用规则
+
+- 浏览器端普通接口使用 session cookie 鉴权。
+- 除 Stripe webhook 外，所有 `POST` 接口都需要 `X-CSRF-Token`。
+- 普通用户只能读取自己的会员状态和创建自己的支付会话。
+- 管理员接口需要 `role=admin`。
+- Stripe webhook 不使用用户 session，而使用 `Stripe-Signature` 与 `STRIPE_WEBHOOK_SECRET` 校验。
+- 管理员用户在会员策略中实时豁免会员和额度限制，但仍需要登录且账号状态为 `active`。
+
+## 2. 获取当前会员快照
+
+```http
+GET /api/billing/membership
+```
+
+权限：
+
+- 登录用户。
+
+成功响应：
+
+```json
+{
+  "tier": "vip",
+  "plan": "vip",
+  "billing_cycle": "yearly",
+  "status": "active",
+  "unlimited_usage": true,
+  "current_period_end": "2027-05-21T00:00:00Z",
+  "source": "stripe_subscription",
+  "entitlements": ["advanced_export", "ai_image_generation", "stock_search"],
+  "allowed_providers": ["pexels", "unsplash", "pixabay", "openverse", "nano_banana", "openai_image", "mermaid", "iconify", "local_meme_template", "imgflip", "giphy", "bing_meme", "svg"],
+  "quotas": {
+    "article_generation": {
+      "mode": "unlimited",
+      "period": "2026-05",
+      "used_value": 12
+    }
+  }
+}
+```
+
+免费用户响应差异：
+
+```json
+{
+  "tier": "free",
+  "plan": "free",
+  "billing_cycle": null,
+  "status": "active",
+  "unlimited_usage": false,
+  "source": "free",
+  "allowed_providers": ["svg", "mermaid", "iconify", "openverse", "pexels"],
+  "quotas": {
+    "article_generation": {
+      "mode": "limited",
+      "period": "2026-05",
+      "limit_value": 5,
+      "used_value": 1,
+      "remaining_value": 4
+    }
+  }
+}
+```
+
+前端 TypeScript 建议：
+
+```ts
+type BillingCycle = 'monthly' | 'yearly' | 'lifetime'
+type MembershipTier = 'free' | 'vip' | 'admin'
+
+interface MembershipQuotaSnapshot {
+  mode: 'limited' | 'unlimited'
+  period?: string | null
+  limit_value?: number | null
+  used_value: number
+  remaining_value?: number | null
+}
+
+interface MembershipSnapshot {
+  tier: MembershipTier
+  plan: 'free' | 'vip'
+  billing_cycle?: BillingCycle | null
+  status: string
+  unlimited_usage: boolean
+  current_period_end?: string | null
+  source: string
+  entitlements: string[]
+  allowed_providers: string[]
+  quotas: Record<string, MembershipQuotaSnapshot>
+}
+```
+
+常见错误：
+
+| HTTP | code | 说明 |
+| --- | --- | --- |
+| 401 | `unauthenticated` | 未登录。 |
+| 403 | `account_disabled` | 账号不可用。 |
+
+## 3. 创建 Stripe Checkout Session
+
+```http
+POST /api/billing/checkout-sessions
+```
+
+权限：
+
+- 登录用户。
+- 需要 CSRF。
+
+请求体：
+
+```json
+{
+  "plan": "vip",
+  "billing_cycle": "monthly"
+}
+```
+
+字段：
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `plan` | `"vip"` | 是 | 当前只支持 VIP。 |
+| `billing_cycle` | `"monthly" \| "yearly" \| "lifetime"` | 是 | 月度、年度或永久会员。 |
+
+成功响应：
+
+```json
+{
+  "checkout_url": "https://checkout.stripe.com/...",
+  "session_id": "cs_test_123"
+}
+```
+
+特殊行为：
+
+- `monthly` 和 `yearly` 使用 Stripe Checkout `mode=subscription`。
+- `lifetime` 使用 Stripe Checkout `mode=payment`。
+- 后端会创建或复用 Stripe Customer，并把 `user_id`、`plan`、`billing_cycle` 写入 session metadata。
+
+常见错误：
+
+| HTTP | code | 说明 |
+| --- | --- | --- |
+| 403 | `csrf_failed` | CSRF 校验失败。 |
+| 422 | `invalid_billing_cycle` | 请求周期非法。 |
+| 503 | `stripe_not_configured` | Stripe secret key 或 price 未配置。 |
+
+## 4. 创建 Stripe Customer Portal Session
+
+```http
+POST /api/billing/customer-portal-sessions
+```
+
+权限：
+
+- 登录用户。
+- 需要 CSRF。
+
+请求体：
+
+无。
+
+成功响应：
+
+```json
+{
+  "portal_url": "https://billing.stripe.com/...",
+  "session_id": "bps_test_123"
+}
+```
+
+常见错误：
+
+| HTTP | code | 说明 |
+| --- | --- | --- |
+| 409 | `stripe_customer_missing` | 当前用户还没有 Stripe customer。 |
+| 503 | `stripe_not_configured` | Stripe secret key 未配置。 |
+
+## 5. Stripe Webhook
+
+```http
+POST /api/billing/stripe/webhook
+```
+
+权限：
+
+- 不使用用户登录态。
+- 必须有 `Stripe-Signature` header。
+- 必须配置 `STRIPE_WEBHOOK_SECRET`。
+
+请求体：
+
+- Stripe 原始 webhook payload。
+
+成功响应：
+
+```json
+{
+  "received": true,
+  "duplicate": false,
+  "event_id": "evt_123",
+  "event_type": "checkout.session.completed"
+}
+```
+
+重复事件响应：
+
+```json
+{
+  "received": true,
+  "duplicate": true,
+  "event_id": "evt_123",
+  "event_type": "checkout.session.completed"
+}
+```
+
+已处理事件：
+
+| Stripe event | 行为 |
+| --- | --- |
+| `checkout.session.completed` | 创建或更新 VIP 订阅；永久会员创建 `membership_grants`。 |
+| `customer.subscription.created` | 创建或更新订阅记录。 |
+| `customer.subscription.updated` | 同步状态、周期和取消标记。 |
+| `customer.subscription.deleted` | 标记订阅取消。 |
+| `invoice.paid` | 标记订阅 active。 |
+| `invoice.payment_failed` | 标记订阅 past_due。 |
+| `charge.refunded` / `refund.created` / `charge.dispute.created` | 尝试撤销对应永久会员授权。 |
+| `entitlements.active_entitlement_summary.updated` | 同步 Stripe entitlement lookup key 到内部权益。 |
+
+常见错误：
+
+| HTTP | code | 说明 |
+| --- | --- | --- |
+| 400 | `stripe_signature_missing` | 缺少 Stripe 签名。 |
+| 400 | `stripe_signature_invalid` | 签名校验失败。 |
+| 503 | `stripe_not_configured` | webhook secret 未配置。 |
+
+## 6. 管理员授予会员
+
+```http
+POST /api/admin/users/{user_id}/membership-grants
+```
+
+权限：
+
+- 管理员。
+- 需要 CSRF。
+
+请求体：
+
+```json
+{
+  "plan": "vip",
+  "billing_cycle": "lifetime",
+  "ends_at": null,
+  "reason": "早期种子用户永久会员"
+}
+```
+
+成功响应：
+
+```json
+{
+  "user_id": "user_123",
+  "grant": {
+    "id": "grant_123",
+    "user_id": "user_123",
+    "plan": "vip",
+    "billing_cycle": "lifetime",
+    "source": "admin_grant",
+    "starts_at": "2026-05-21T00:00:00Z",
+    "ends_at": null,
+    "revoked_at": null
+  },
+  "membership": {
+    "tier": "vip",
+    "plan": "vip",
+    "billing_cycle": "lifetime",
+    "unlimited_usage": true
+  }
+}
+```
+
+特殊行为：
+
+- 写入 `membership_grants`。
+- 写入 `admin_audit_logs`，action 为 `membership.grant`。
+- 用户立即获得 VIP 权益。
+
+## 7. 管理员撤销会员授权
+
+```http
+POST /api/admin/users/{user_id}/membership-grants/{grant_id}/revoke
+```
+
+权限：
+
+- 管理员。
+- 需要 CSRF。
+
+请求体：
+
+```json
+{
+  "reason": "退款后撤销永久会员"
+}
+```
+
+成功响应：
+
+```json
+{
+  "user_id": "user_123",
+  "grant": {
+    "id": "grant_123",
+    "revoked_at": "2026-05-21T00:00:00Z",
+    "revoked_reason": "退款后撤销永久会员"
+  },
+  "membership": {
+    "tier": "free",
+    "plan": "free",
+    "unlimited_usage": false
+  }
+}
+```
+
+特殊行为：
+
+- 写入 `admin_audit_logs`，action 为 `membership.revoke`。
+- 撤销后会员上下文重新计算；如果用户仍有其他有效订阅或授权，则不会回退到 free。
+
+## 8. 创作任务会员行为
+
+`POST /api/articles/runs` 在创建任务前新增会员策略判断：
+
+- 免费用户只能使用 `FREE_ALLOWED_IMAGE_PROVIDERS` 中的图片来源。
+- 免费用户创建任务扣减 `article_generation`。
+- VIP 用户可使用 `VIP_ALLOWED_IMAGE_PROVIDERS` 中的全部来源，不扣文章生成额度。
+- 管理员可使用全部来源，不扣文章生成额度。
+- 非管理员用户会受到系统级并发保护；免费用户默认最多 1 个进行中任务，VIP 使用 `VIP_MAX_CONCURRENT_RUNS`。
+- 任务会写入 `input_json.membership_limits.max_asset_slots`，后续配图方案、人工确认和配图生成按会员上限执行。
+- 任务 `input_json.membership` 会保存创建时会员快照，便于审计和执行中状态变化处理。
+
+常见错误：
+
+| HTTP | code | 说明 |
+| --- | --- | --- |
+| 403 | `feature_forbidden` | 当前会员不允许使用请求中的 provider。 |
+| 403 | `quota_insufficient` | 免费用户文章生成额度不足。 |
+| 429 | `membership_concurrent_run_limit` | 同时进行的任务达到会员保护上限。 |
+
+## 9. AI 编辑助手和素材调整会员行为
+
+AI 编辑助手接口：
+
+```http
+POST /api/articles/{article_id}/assistant-actions
+```
+
+会员规则：
+
+- 需要 `ai_edit_assistant` 权益。
+- 免费用户默认不开放，返回 `403 feature_forbidden`。
+- VIP 和管理员可使用；系统写入 `membership_usage_events`，`usage_type=ai_edit_assistant`。
+
+素材调整接口：
+
+```http
+POST /api/assets/{asset_id}/revise
+POST /api/assets/{asset_id}/move
+POST /api/assets/{asset_id}/detach
+```
+
+会员规则：
+
+- `move` 和 `detach` 属于排版操作，不消耗会员权益。
+- `replace_search` 和 `change_provider` 会校验目标 provider 是否在当前会员允许范围内。
+- `regenerate` 和 `edit_image` 需要 `ai_image_generation` 权益。
+- 第三方图库素材仍禁止直接 `edit_image`，返回 `asset_revision_license_restricted`。
+- 成功调用图库、AI 生图或表情包 provider 后会写入额度扣减或 VIP/管理员用量记录。
+
+## 10. 管理员查看会员用量
+
+```http
+GET /api/admin/membership-usage
+```
+
+权限：
+
+- 管理员。
+
+成功响应：
+
+```json
+{
+  "summary": [
+    {
+      "membership_tier": "vip",
+      "usage_type": "ai_image_generation",
+      "provider": "nano_banana",
+      "amount": 3,
+      "estimated_cost_usd": null
+    }
+  ],
+  "recent_events": [
+    {
+      "id": "usage_123",
+      "user_id": "user_123",
+      "membership_tier": "vip",
+      "usage_type": "article_generation",
+      "provider": null,
+      "run_id": "run_123",
+      "amount": 1,
+      "created_at": "2026-05-21T00:00:00Z"
+    }
+  ]
+}
+```
+
+前端 TypeScript 建议：
+
+```ts
+interface AdminMembershipUsageSummaryItem {
+  membership_tier: string
+  usage_type: string
+  provider?: string | null
+  amount: number
+  estimated_cost_usd?: number | null
+}
+```
+
+## 11. 管理员查看 Stripe Webhook 失败
+
+```http
+GET /api/admin/stripe/webhook-failures
+```
+
+权限：
+
+- 管理员。
+
+成功响应：
+
+```json
+{
+  "items": [
+    {
+      "id": "evt_123",
+      "event_type": "checkout.session.completed",
+      "error_message": "用户不存在。",
+      "created_at": "2026-05-21T00:00:00Z",
+      "updated_at": "2026-05-21T00:00:01Z"
+    }
+  ],
+  "total": 1
+}
+```

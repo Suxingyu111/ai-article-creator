@@ -275,7 +275,7 @@ async def test_resume_asset_plan_saves_adjustments_and_continues_generation(tmp_
 
 @pytest.mark.asyncio
 async def test_article_assistant_suggestion_can_be_applied_as_new_version(client):
-    csrf_token = await register_and_get_csrf(client)
+    csrf_token = await register_and_get_csrf(client, email="admin@example.com")
     create_response = await client.post(
         "/api/articles/runs",
         json={**create_run_payload(), "asset_plan_review": False},

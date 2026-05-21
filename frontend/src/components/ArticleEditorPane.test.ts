@@ -1,9 +1,11 @@
 import { mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 
 import ArticleEditorPane from './ArticleEditorPane.vue'
 import { applyArticleAssistantAction, createArticleAssistantAction } from '../api/articles'
+import { useAuthStore } from '../stores/auth'
 
 vi.mock('../api/articles', () => ({
   createArticleAssistantAction: vi.fn(),
@@ -11,7 +13,17 @@ vi.mock('../api/articles', () => ({
 }))
 
 describe('ArticleEditorPane', () => {
+  function preparePinia(entitlements: string[] = []) {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const auth = useAuthStore()
+    auth.authenticated = true
+    auth.entitlements = entitlements
+    return pinia
+  }
+
   it('renders markdown images inline after the related paragraph', () => {
+    const pinia = preparePinia()
     const wrapper = mount(ArticleEditorPane, {
       props: {
         markdown: [
@@ -31,6 +43,7 @@ describe('ArticleEditorPane', () => {
           '海滨栈道让城市和自然形成柔和过渡。',
         ].join('\n'),
       },
+      global: { plugins: [pinia] },
     })
 
     const rendered = wrapper.find('.rendered-article')
@@ -55,6 +68,7 @@ describe('ArticleEditorPane', () => {
   })
 
   it('creates and applies an AI assistant suggestion for a selected paragraph', async () => {
+    const pinia = preparePinia(['ai_edit_assistant'])
     vi.mocked(createArticleAssistantAction).mockResolvedValue({
       suggestion_id: 'assist_123',
       article_id: 'article_123',
@@ -80,6 +94,7 @@ describe('ArticleEditorPane', () => {
         versionId: null,
         markdown: '真正稀缺的已经不是信息，而是行动能力。',
       },
+      global: { plugins: [pinia] },
     })
 
     await wrapper.find('[data-block-type="paragraph"]').trigger('click')

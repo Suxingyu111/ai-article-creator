@@ -32,29 +32,36 @@ from app.schemas.auth import (
 
 FREE_ENTITLEMENTS = [
     "basic_export",
+    "basic_image_sources",
     "stock_search",
     "pexels_search",
-    "unsplash_search",
-    "pixabay_search",
     "openverse_search",
     "mermaid",
     "iconify",
     "svg",
 ]
-PRO_ENTITLEMENTS = [
+VIP_ENTITLEMENTS = [
     *FREE_ENTITLEMENTS,
     "advanced_export",
     "meme_search",
+    "ai_image_generation",
+    "ai_edit_assistant",
+    "asset_pack_export",
+    "priority_queue",
+    "unsplash_search",
+    "pixabay_search",
+    "nano_banana",
+    "openai_image",
     "giphy",
     "imgflip",
     "local_meme_template",
 ]
-PREMIUM_ENTITLEMENTS = [*PRO_ENTITLEMENTS, "nano_banana", "ai_image_generation", "priority_queue"]
 
 PLAN_ENTITLEMENTS: dict[str, list[str]] = {
     PlanCode.free.value: FREE_ENTITLEMENTS,
-    PlanCode.pro.value: PRO_ENTITLEMENTS,
-    PlanCode.premium.value: PREMIUM_ENTITLEMENTS,
+    PlanCode.vip.value: VIP_ENTITLEMENTS,
+    PlanCode.pro.value: VIP_ENTITLEMENTS,
+    PlanCode.premium.value: VIP_ENTITLEMENTS,
 }
 
 PLAN_QUOTAS: dict[str, dict[str, int]] = {
@@ -63,20 +70,18 @@ PLAN_QUOTAS: dict[str, dict[str, int]] = {
         "ai_image_generation": 0,
         "stock_search": 20,
         "advanced_export": 0,
+        "ai_edit_assistant": 0,
     },
-    PlanCode.pro.value: {
-        "article_generation": 50,
-        "ai_image_generation": 20,
-        "stock_search": 300,
-        "advanced_export": 50,
-    },
-    PlanCode.premium.value: {
-        "article_generation": 200,
-        "ai_image_generation": 100,
-        "stock_search": 1200,
-        "advanced_export": 200,
+    PlanCode.vip.value: {
+        "article_generation": 0,
+        "ai_image_generation": 0,
+        "stock_search": 0,
+        "advanced_export": 0,
+        "ai_edit_assistant": 0,
     },
 }
+PLAN_QUOTAS[PlanCode.pro.value] = PLAN_QUOTAS[PlanCode.vip.value]
+PLAN_QUOTAS[PlanCode.premium.value] = PLAN_QUOTAS[PlanCode.vip.value]
 
 VISUAL_STRATEGY_ENTITLEMENTS = {
     "pexels": "pexels_search",
@@ -90,7 +95,7 @@ VISUAL_STRATEGY_ENTITLEMENTS = {
     "bing_meme": "meme_search",
     "giphy": "meme_search",
     "svg": "svg",
-    "nano_banana": "nano_banana",
+    "nano_banana": "ai_image_generation",
     "openai_image": "ai_image_generation",
 }
 
@@ -128,6 +133,7 @@ def serialize_subscription(subscription: Subscription | None) -> SubscriptionSum
     return SubscriptionSummary(
         plan=PlanCode(subscription.plan),
         status=SubscriptionStatus(subscription.status),
+        billing_cycle=subscription.billing_cycle,
         current_period_start=subscription.current_period_start,
         current_period_end=subscription.current_period_end,
     )
@@ -329,7 +335,7 @@ class AuthService:
                 )
             )
         period = current_period()
-        for quota_type, limit_value in PLAN_QUOTAS[plan].items():
+        for quota_type, limit_value in self._plan_quotas(plan).items():
             self.session.add(
                 QuotaBalance(
                     id=new_prefixed_id("quota"),
@@ -341,6 +347,13 @@ class AuthService:
                     remaining_value=limit_value,
                 )
             )
+
+    def _plan_quotas(self, plan: str) -> dict[str, int]:
+        quotas = dict(PLAN_QUOTAS[plan])
+        if plan == PlanCode.free.value:
+            quotas["article_generation"] = self.settings.free_article_generation_limit
+            quotas["stock_search"] = self.settings.free_stock_search_limit
+        return quotas
 
     async def update_me(self, *, user: User, values: dict[str, Any]) -> User:
         for field in ("display_name", "avatar_url", "locale", "timezone"):

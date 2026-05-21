@@ -40,6 +40,8 @@ class RunStatus(StrEnum):
 
 class PlanCode(StrEnum):
     free = "free"
+    vip = "vip"
+    # Deprecated compatibility values. MembershipPolicyService maps both to vip.
     pro = "pro"
     premium = "premium"
 
@@ -49,3 +51,6 @@ class SubscriptionStatus(StrEnum):
     past_due = "past_due"
     cancelled = "cancelled"
     trialing = "trialing"
+    expired = "expired"
+    refunded = "refunded"
+    revoked = "revoked"

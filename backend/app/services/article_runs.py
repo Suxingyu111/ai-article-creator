@@ -14,6 +14,7 @@ from app.models.articles import Article, ArticleRun
 from app.models.base import utc_now
 from app.models.enums import ArticleStatus, RunStatus
 from app.models.events import RunEvent
+from app.models.users import User
 from app.schemas.article_runs import (
     ArticleRunCreate,
     ArticleRunCreated,
@@ -26,7 +27,7 @@ from app.schemas.article_runs import (
     ReviseAssetPlanRequest,
 )
 from app.schemas.events import RunEventRead
-from app.services.auth import QuotaService
+from app.services.membership import MembershipPolicyService
 from app.workers.article_generation import generate_article_run
 
 
@@ -41,11 +42,26 @@ class ArticleRunService:
         *,
         background_tasks: BackgroundTasks | None = None,
     ) -> ArticleRunCreated:
-        quota_service = QuotaService(session=self.session)
-        await quota_service.ensure_visual_preferences_allowed(
-            user_id=self.current_user.id,
-            visual_preference=list(payload.visual_preference),
+        settings = get_settings()
+        membership_service = MembershipPolicyService(session=self.session, settings=settings)
+        user = await self._current_user_model()
+        membership_context = await membership_service.get_context(user=user)
+        await self._ensure_concurrent_run_allowed(
+            tier=membership_context.tier,
+            max_concurrent=settings.vip_max_concurrent_runs,
         )
+        membership = await membership_service.snapshot(user=user)
+        await membership_service.ensure_visual_preferences_allowed(
+            user=user,
+            providers=list(payload.visual_preference),
+        )
+        input_json = payload.model_dump(mode="json")
+        input_json["membership"] = membership.model_dump(mode="json")
+        input_json["plan"] = membership.plan
+        input_json["membership_limits"] = {
+            "max_concurrent_runs": settings.vip_max_concurrent_runs,
+            "max_asset_slots": membership_service.max_asset_slots_for_context(membership_context),
+        }
         article = Article(
             id=new_prefixed_id("article"),
             user_id=self.current_user.id,
@@ -57,14 +73,14 @@ class ArticleRunService:
             article_id=article.id,
             user_id=self.current_user.id,
             status=RunStatus.created.value,
-            input_json=payload.model_dump(mode="json"),
+            input_json=input_json,
             state_json={},
         )
         self.session.add_all([article, run])
         await self.session.flush()
-        await quota_service.consume_quota(
-            user_id=self.current_user.id,
-            quota_type="article_generation",
+        await membership_service.consume_or_record_usage(
+            user=user,
+            usage_type="article_generation",
             amount=1,
             run_id=run.id,
             reason="create_article_run",
@@ -83,6 +99,33 @@ class ArticleRunService:
             status=RunStatus(run.status),
             events_url=f"/api/articles/runs/{run.id}/events",
         )
+
+    async def _ensure_concurrent_run_allowed(self, *, tier: str, max_concurrent: int) -> None:
+        if tier == "admin":
+            return
+        limit = max(1, max_concurrent if tier == "vip" else 1)
+        active_statuses = [
+            RunStatus.created.value,
+            RunStatus.running.value,
+            RunStatus.waiting_title.value,
+            RunStatus.waiting_outline.value,
+            RunStatus.waiting_asset_plan.value,
+            RunStatus.generating_body.value,
+            RunStatus.generating_assets.value,
+        ]
+        active_count = await self.session.scalar(
+            select(func.count(ArticleRun.id)).where(
+                ArticleRun.user_id == self.current_user.id,
+                ArticleRun.status.in_(active_statuses),
+            )
+        )
+        if int(active_count or 0) >= limit:
+            raise AppError(
+                status_code=429,
+                code="membership_concurrent_run_limit",
+                detail="当前同时进行的创作任务已达到会员保护上限，请稍后再试。",
+                extra={"limit": limit, "tier": tier},
+            )
 
     async def get_detail(self, run_id: str) -> ArticleRunDetail:
         run = await self._get_owned_run(run_id)
@@ -408,11 +451,18 @@ class ArticleRunService:
             if isinstance(block, dict) and isinstance(block.get("block_id"), str)
         }
         enabled_slots = [slot for slot in request.slots if slot.enabled]
-        if len(enabled_slots) > get_settings().max_asset_slots_per_article:
+        max_asset_slots = int(
+            (run.input_json or {}).get("membership_limits", {}).get(
+                "max_asset_slots",
+                get_settings().max_asset_slots_per_article,
+            )
+        )
+        if len(enabled_slots) > max_asset_slots:
             raise AppError(
                 status_code=422,
                 code="asset_plan_invalid_slot",
                 detail="配图槽数量超过当前系统限制。",
+                extra={"limit": max_asset_slots},
             )
         visual_preferences: list[str] = []
         validated_slots: list[dict[str, Any]] = []
@@ -426,9 +476,12 @@ class ArticleRunService:
             slot_payload = slot.model_dump(mode="json", exclude={"enabled"})
             validated_slots.append(slot_payload)
             visual_preferences.extend(slot_payload["provider_preference"])
-        await QuotaService(session=self.session).ensure_visual_preferences_allowed(
-            user_id=self.current_user.id,
-            visual_preference=list(dict.fromkeys(visual_preferences)),
+        await MembershipPolicyService(
+            session=self.session,
+            settings=get_settings(),
+        ).ensure_visual_preferences_allowed(
+            user=await self._current_user_model(),
+            providers=list(dict.fromkeys(visual_preferences)),
         )
         return validated_slots
 
@@ -507,6 +560,12 @@ class ArticleRunService:
             article_id=run.article_id,
             status=RunStatus(run.status),
         )
+
+    async def _current_user_model(self) -> User:
+        user = await self.session.get(User, self.current_user.id)
+        if user is None:
+            raise AppError(status_code=401, code="unauthenticated", detail="请先登录。")
+        return user
 
     def _raise_invalid_state(self, run: ArticleRun, *, expected: RunStatus) -> None:
         raise AppError(

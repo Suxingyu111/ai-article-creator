@@ -245,6 +245,25 @@ a {
   font-weight: 700;
 }
 
+.panel-heading {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+
+.panel-heading h3 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.panel-heading small {
+  color: var(--color-muted);
+}
+
+.admin-ops-grid {
+  margin-top: 16px;
+}
+
 .metric-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -287,6 +306,14 @@ a {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
+}
+
+.field-hint {
+  display: block;
+  margin-top: 8px;
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .quota-panel {
@@ -857,6 +884,17 @@ a {
 .current-plan strong {
   font-size: 22px;
   text-transform: uppercase;
+}
+
+.provider-access {
+  margin-top: 16px;
+}
+
+.provider-access p {
+  margin: 0;
+  color: var(--color-muted);
+  line-height: 1.7;
+  word-break: break-word;
 }
 
 .el-button {

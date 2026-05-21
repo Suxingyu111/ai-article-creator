@@ -230,7 +230,7 @@ class ArticleCreationRunner:
                 data={
                     "run_id": run.id,
                     "slots": [slot.model_dump() for slot in asset_plan.slots],
-                    "max_slots": self.settings.max_asset_slots_per_article,
+                    "max_slots": _max_asset_slots_for_run(run, self.settings),
                 },
             )
             await self.session.commit()
@@ -544,11 +544,12 @@ class ArticleCreationRunner:
     ) -> VisualAssetPlan:
         await self._log_agent_start(run, "asset_analysis_agent")
         preferred_providers = _preferred_asset_providers(run)
+        max_asset_slots = _max_asset_slots_for_run(run, self.settings)
         fallback_slots = _fallback_visual_slots(
             blocks=semantic_blocks,
             selected_title=selected_title,
             preferred_providers=preferred_providers,
-            max_slots=self.settings.max_asset_slots_per_article,
+            max_slots=max_asset_slots,
         )
         fallback = {"slots": [slot.model_dump() for slot in fallback_slots]}
         result = await self._complete_schema_json(
@@ -557,7 +558,7 @@ class ArticleCreationRunner:
             messages=_schema_messages(
                 VisualAssetPlan,
                 (
-                    f"请为中文长文规划 1-{self.settings.max_asset_slots_per_article} 个配图槽位。"
+                    f"请为中文长文规划 1-{max_asset_slots} 个配图槽位。"
                     "配图必须绑定具体正文段落，"
                     "不能只根据标题泛泛规划，也不能把所有图片放在文章顶部或尾部。\n"
                     f"文章标题：《{selected_title}》\n"
@@ -575,7 +576,7 @@ class ArticleCreationRunner:
             plan=result,
             fallback_slots=fallback_slots,
             preferred_providers=preferred_providers,
-            max_slots=self.settings.max_asset_slots_per_article,
+            max_slots=max_asset_slots,
         )
         await self._log_agent_completed(
             run,
@@ -1136,6 +1137,15 @@ def _fallback_section_markdown(title: str, topic: str, key_points: list[str]) ->
         "对个人创作者来说，AI 的价值不只是更快地整理资料，而是把松散的信息转化成可以执行的下一步。"
         "当输入、归纳、复盘和行动连接起来，知识管理才真正从收藏夹走向生产力。\n"
     )
+
+
+def _max_asset_slots_for_run(run: ArticleRun, settings: Settings) -> int:
+    limits = (run.input_json or {}).get("membership_limits")
+    if isinstance(limits, dict):
+        value = limits.get("max_asset_slots")
+        if isinstance(value, int) and value > 0:
+            return value
+    return settings.max_asset_slots_per_article
 
 
 def _append_assets_to_markdown(markdown: str, asset_results: list[dict[str, Any]]) -> str:

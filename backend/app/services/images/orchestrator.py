@@ -11,13 +11,34 @@ from app.core.identifiers import new_prefixed_id
 from app.models.articles import Article, ArticleRun
 from app.models.assets import Asset
 from app.models.billing import QuotaBalance, UserEntitlement
+from app.models.users import User
 from app.services.asset_selection import AssetSelector
 from app.services.images.base import GeneratedAssetPayload, ImageServiceContext, StoredAsset
 from app.services.images.quality import VisualQualityGate
 from app.services.images.registry import ImageServiceRegistry, build_default_image_service_registry
 from app.services.images.storage import build_asset_storage_service
 from app.services.images.strategy import ImageServiceStrategy
+from app.services.membership import MembershipPolicyService
 from app.services.run_events import RunEventPublisher
+
+
+def _max_asset_slots_for_run(run: ArticleRun, settings: Settings) -> int:
+    limits = (run.input_json or {}).get("membership_limits")
+    if isinstance(limits, dict):
+        value = limits.get("max_asset_slots")
+        if isinstance(value, int) and value > 0:
+            return value
+    return settings.max_asset_slots_per_article
+
+
+def _usage_type_for_provider(provider: str) -> str | None:
+    if provider in {"nano_banana", "openai_image"}:
+        return "ai_image_generation"
+    if provider in {"pexels", "unsplash", "pixabay", "openverse"}:
+        return "stock_search"
+    if provider in {"local_meme_template", "imgflip", "giphy", "bing_meme"}:
+        return "meme_search"
+    return None
 
 
 class VisualAssetOrchestrator:
@@ -49,8 +70,9 @@ class VisualAssetOrchestrator:
         results: list[dict[str, Any]] = []
         placements: list[AssetPlacementResult] = []
         used_source_urls: set[str] = set()
+        max_asset_slots = _max_asset_slots_for_run(run, self.settings)
 
-        for slot in asset_plan.slots[: self.settings.max_asset_slots_per_article]:
+        for slot in asset_plan.slots[:max_asset_slots]:
             generated = await self._generate_slot(
                 run=run,
                 article=article,
@@ -73,7 +95,7 @@ class VisualAssetOrchestrator:
                 "asset_count": len(results),
                 "skipped_count": min(
                     len(asset_plan.slots),
-                    self.settings.max_asset_slots_per_article,
+                    max_asset_slots,
                 )
                 - len(results),
             },
@@ -451,6 +473,7 @@ class VisualAssetOrchestrator:
         )
         self.session.add(asset)
         await self.session.flush()
+        await self._record_asset_usage(run=run, provider=payload.provider, asset_id=asset.id)
         result = {
             "slot_id": slot.slot_id,
             "asset_id": asset.id,
@@ -495,6 +518,27 @@ class VisualAssetOrchestrator:
         )
         return result, placement, payload.source_url
 
+    async def _record_asset_usage(self, *, run: ArticleRun, provider: str, asset_id: str) -> None:
+        if self.settings.asset_provider_mock_mode:
+            return
+        usage_type = _usage_type_for_provider(provider)
+        if usage_type is None:
+            return
+        user = await self.session.get(User, run.user_id)
+        if user is None:
+            return
+        membership = MembershipPolicyService(session=self.session, settings=self.settings)
+        await membership.consume_or_record_usage(
+            user=user,
+            usage_type=usage_type,
+            amount=1,
+            reason="asset_provider_generation",
+            run_id=run.id,
+            provider=provider,
+            idempotency_key=f"asset:{asset_id}:{usage_type}",
+            metadata={"asset_id": asset_id},
+        )
+
     async def _context_for_run(self, *, run: ArticleRun, article: Article) -> ImageServiceContext:
         entitlements = set(
             (
@@ -534,12 +578,34 @@ class VisualAssetOrchestrator:
                     "svg",
                 }
             )
+        user_plan = str(run.input_json.get("plan") or "free")
+        if user_plan in {"vip", "premium", "pro"}:
+            entitlements.update(
+                {
+                    "pexels_search",
+                    "nano_banana",
+                    "ai_image_generation",
+                    "mermaid",
+                    "iconify",
+                    "meme_search",
+                    "stock_search",
+                    "unsplash_search",
+                    "pixabay_search",
+                    "openverse_search",
+                    "openai_image",
+                    "local_meme_template",
+                    "imgflip",
+                    "giphy",
+                    "svg",
+                    "basic_image_sources",
+                }
+            )
         return ImageServiceContext(
             run_id=run.id,
             article_id=article.id,
             user_id=run.user_id,
             target_platform=str(run.input_json.get("target_platform") or "wechat_longform"),
-            user_plan=str(run.input_json.get("plan") or "free"),
+            user_plan=user_plan,
             entitlements=entitlements,
             quota_snapshot=quota_snapshot,
         )

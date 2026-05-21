@@ -18,8 +18,9 @@ class UserSummary(BaseModel):
 
 
 class SubscriptionSummary(BaseModel):
-    plan: Literal["free", "pro", "premium"]
-    status: Literal["active", "past_due", "cancelled", "trialing"]
+    plan: Literal["free", "vip", "pro", "premium"]
+    status: Literal["active", "past_due", "cancelled", "trialing", "expired", "refunded", "revoked"]
+    billing_cycle: Literal["monthly", "yearly", "lifetime"] | None = None
     current_period_start: datetime | None = None
     current_period_end: datetime | None = None
 

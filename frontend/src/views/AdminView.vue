@@ -7,19 +7,33 @@ import {
   adjustAdminQuota,
   disableAdminUser,
   enableAdminUser,
+  grantAdminMembership,
+  loadAdminMembershipUsage,
+  loadAdminStripeWebhookFailures,
   listAdminUsers,
+  revokeAdminMembership,
+  type AdminMembershipUsageSummaryItem,
+  type AdminStripeWebhookFailure,
   type AdminUserListItem,
 } from '../api/admin'
 import AppShell from '../layouts/AppShell.vue'
 
 const users = ref<AdminUserListItem[]>([])
+const usageSummary = ref<AdminMembershipUsageSummaryItem[]>([])
+const webhookFailures = ref<AdminStripeWebhookFailure[]>([])
 const loading = ref(false)
 
 async function loadUsers() {
   loading.value = true
   try {
-    const response = await listAdminUsers()
+    const [response, usage, failures] = await Promise.all([
+      listAdminUsers(),
+      loadAdminMembershipUsage(),
+      loadAdminStripeWebhookFailures(),
+    ])
     users.value = response.items
+    usageSummary.value = usage.summary
+    webhookFailures.value = failures.items
   } finally {
     loading.value = false
   }
@@ -40,6 +54,23 @@ async function enableUser(user: AdminUserListItem) {
 async function compensateQuota(user: AdminUserListItem) {
   await adjustAdminQuota(user.id, 'article_generation', 1, '后台人工补偿')
   ElMessage.success('已补偿 1 次文章生成额度。')
+  await loadUsers()
+}
+
+async function grantLifetimeVip(user: AdminUserListItem) {
+  await grantAdminMembership(user.id, 'lifetime', '后台授予永久 VIP')
+  ElMessage.success('已授予永久 VIP。')
+  await loadUsers()
+}
+
+async function revokeLatestMembership(user: AdminUserListItem) {
+  const grant = user.membership_grants.find((item) => !item.revoked_at)
+  if (!grant) {
+    ElMessage.warning('当前用户没有可撤销的内部会员授权。')
+    return
+  }
+  await revokeAdminMembership(user.id, grant.id, '后台撤销会员授权')
+  ElMessage.success('已撤销会员授权。')
   await loadUsers()
 }
 
@@ -72,6 +103,16 @@ onMounted(loadUsers)
         <strong>{{ users.filter((user) => user.role === 'admin').length }}</strong>
         <small>受审计保护</small>
       </article>
+      <article class="metric-card">
+        <span>VIP 用量</span>
+        <strong>{{ usageSummary.reduce((total, item) => total + item.amount, 0) }}</strong>
+        <small>不限额度场景</small>
+      </article>
+      <article class="metric-card">
+        <span>Webhook 失败</span>
+        <strong>{{ webhookFailures.length }}</strong>
+        <small>需人工复核</small>
+      </article>
     </div>
 
     <el-table :data="users" class="data-table">
@@ -87,17 +128,21 @@ onMounted(loadUsers)
       </el-table-column>
       <el-table-column label="会员" width="120">
         <template #default="{ row }">
-          {{ row.subscription?.plan ?? 'free' }}
+          {{ row.membership?.tier ?? row.subscription?.plan ?? 'free' }}
         </template>
       </el-table-column>
       <el-table-column label="文章额度" width="120">
         <template #default="{ row }">
-          {{ row.quota_remaining.article_generation ?? 0 }}
+          {{ row.membership?.unlimited_usage ? '不限' : (row.quota_remaining.article_generation ?? 0) }}
         </template>
       </el-table-column>
       <el-table-column label="操作" min-width="280" align="right">
         <template #default="{ row }">
           <el-button size="small" @click="compensateQuota(row)">补偿额度</el-button>
+          <el-button size="small" type="primary" @click="grantLifetimeVip(row)">
+            永久 VIP
+          </el-button>
+          <el-button size="small" @click="revokeLatestMembership(row)">撤销会员</el-button>
           <el-button
             v-if="row.status === 'active'"
             size="small"
@@ -111,5 +156,32 @@ onMounted(loadUsers)
         </template>
       </el-table-column>
     </el-table>
+
+    <div class="workspace-grid two-column admin-ops-grid">
+      <section class="panel">
+        <div class="panel-heading">
+          <h3>会员用量</h3>
+          <small>VIP 和管理员不扣额度的真实使用记录</small>
+        </div>
+        <el-table :data="usageSummary" size="small" empty-text="暂无会员用量">
+          <el-table-column prop="membership_tier" label="层级" width="90" />
+          <el-table-column prop="usage_type" label="能力" min-width="150" />
+          <el-table-column prop="provider" label="来源" min-width="120" />
+          <el-table-column prop="amount" label="次数" width="90" align="right" />
+        </el-table>
+      </section>
+
+      <section class="panel">
+        <div class="panel-heading">
+          <h3>Webhook 失败</h3>
+          <small>Stripe 事件处理失败入口</small>
+        </div>
+        <el-table :data="webhookFailures" size="small" empty-text="暂无失败事件">
+          <el-table-column prop="event_type" label="事件" min-width="180" />
+          <el-table-column prop="error_message" label="错误" min-width="220" />
+          <el-table-column prop="updated_at" label="更新时间" min-width="180" />
+        </el-table>
+      </section>
+    </div>
   </AppShell>
 </template>

@@ -14,13 +14,16 @@ const quotaMeta = {
 
 const quotas = computed(() =>
   Object.entries(quotaMeta).map(([key, meta]) => {
+    const membershipQuota = auth.membership?.quotas[key]
     const quota = auth.quotas[key]
+    const unlimited = membershipQuota?.mode === 'unlimited'
     return {
       key,
       ...meta,
-      used: quota?.used_value ?? 0,
-      total: quota?.limit_value ?? 0,
-      remaining: quota?.remaining_value ?? 0,
+      unlimited,
+      used: membershipQuota?.used_value ?? quota?.used_value ?? 0,
+      total: membershipQuota?.limit_value ?? quota?.limit_value ?? 0,
+      remaining: membershipQuota?.remaining_value ?? quota?.remaining_value ?? 0,
     }
   }),
 )
@@ -36,15 +39,15 @@ const quotas = computed(() =>
     <div v-for="quota in quotas" :key="quota.key" class="quota-row">
       <div class="quota-label">
         <span>{{ quota.label }}</span>
-        <strong>{{ quota.remaining }}</strong>
+        <strong>{{ quota.unlimited ? '不限' : quota.remaining }}</strong>
       </div>
       <el-progress
-        :percentage="quota.total > 0 ? Math.round((quota.used / quota.total) * 100) : 0"
+        :percentage="quota.unlimited ? 100 : quota.total > 0 ? Math.round((quota.used / quota.total) * 100) : 0"
         :show-text="false"
         :stroke-width="8"
         :class="`quota-${quota.tone}`"
       />
-      <small>{{ quota.used }} / {{ quota.total }}</small>
+      <small>{{ quota.unlimited ? `已使用 ${quota.used}` : `${quota.used} / ${quota.total}` }}</small>
     </div>
   </section>
 </template>

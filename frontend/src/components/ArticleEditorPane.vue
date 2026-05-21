@@ -11,6 +11,7 @@ import {
   applyArticleAssistantAction,
   createArticleAssistantAction,
 } from '../api/articles'
+import { useAuthStore } from '../stores/auth'
 import type {
   ArticleAssistAction,
   ArticleAssistantSuggestion,
@@ -25,6 +26,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   applied: [payload: { versionId: string; contentMarkdown: string }]
 }>()
+
+const auth = useAuthStore()
 
 type RenderedMarkdownBlock =
   | { type: 'h1' | 'h2' | 'h3'; text: string }
@@ -55,7 +58,14 @@ watch(
 
 const markdownContent = computed(() => localMarkdown.value.trim())
 const renderedBlocks = computed(() => parseMarkdownBlocks(markdownContent.value))
-const canUseAssistant = computed(() => Boolean(selectedText.value.trim()))
+const assistantAllowed = computed(
+  () => Boolean(
+    auth.membership?.entitlements.includes('ai_edit_assistant') ||
+    auth.entitlements.includes('ai_edit_assistant') ||
+    auth.membership?.tier === 'admin',
+  ),
+)
+const canUseAssistant = computed(() => Boolean(selectedText.value.trim()) && assistantAllowed.value)
 
 const editor = useEditor({
   extensions: [
@@ -168,6 +178,10 @@ function selectRenderedBlock(block: RenderedMarkdownBlock, index: number) {
 async function requestAssistant(action: ArticleAssistAction) {
   if (!selectedText.value.trim()) {
     ElMessage.warning('请先选择一段正文。')
+    return
+  }
+  if (!assistantAllowed.value) {
+    ElMessage.warning('AI 编辑助手为 VIP 权益。')
     return
   }
   if (!props.articleId) {
@@ -329,7 +343,7 @@ function replaceFirst(source: string, from: string, to: string) {
     <aside v-if="selectedText || assistant.suggestion" class="assistant-panel">
       <div class="assistant-panel__header">
         <strong>AI 编辑助手</strong>
-        <small>{{ selectedText ? `${selectedText.length} 字` : '未选择段落' }}</small>
+        <small>{{ assistantAllowed ? (selectedText ? `${selectedText.length} 字` : '未选择段落') : 'VIP 权益' }}</small>
       </div>
       <el-input
         v-model="customInstruction"

@@ -4,28 +4,45 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentUser
+from app.core.config import Settings
 from app.core.errors import AppError
 from app.core.identifiers import new_prefixed_id
 from app.models.articles import Article, ArticleAssistantOperation, ArticleVersion
 from app.models.enums import ArticleStatus, ArticleVersionStatus
+from app.models.users import User
 from app.schemas.articles import (
     ArticleAssistantActionCreate,
     ArticleAssistantApplyRequest,
     ArticleAssistantSuggestionRead,
     ArticleVersionCreatedResponse,
 )
+from app.services.membership import MembershipPolicyService
 
 
 class ArticleAssistantService:
-    def __init__(self, *, session: AsyncSession, current_user: CurrentUser) -> None:
+    def __init__(
+        self,
+        *,
+        session: AsyncSession,
+        current_user: CurrentUser,
+        settings: Settings,
+    ) -> None:
         self.session = session
         self.current_user = current_user
+        self.settings = settings
 
     async def create_suggestion(
         self,
         article_id: str,
         payload: ArticleAssistantActionCreate,
     ) -> ArticleAssistantSuggestionRead:
+        user = await self._current_user_model()
+        membership_service = MembershipPolicyService(session=self.session, settings=self.settings)
+        await membership_service.ensure_entitlement_allowed(
+            user=user,
+            entitlement="ai_edit_assistant",
+            detail="AI 编辑助手为 VIP 权益，请升级会员后使用。",
+        )
         article = await self._get_owned_article(article_id)
         base_version = await self._get_owned_version(article, payload.version_id)
         selection = payload.selection
@@ -73,6 +90,14 @@ class ArticleAssistantService:
             usage_json=response_json["usage"],
         )
         self.session.add(operation)
+        await self.session.flush()
+        await membership_service.consume_or_record_usage(
+            user=user,
+            usage_type="ai_edit_assistant",
+            amount=1,
+            reason="article_assistant_suggestion",
+            metadata={"article_id": article.id, "action": payload.action},
+        )
         await self.session.commit()
         return _serialize_suggestion(operation)
 
@@ -157,6 +182,12 @@ class ArticleAssistantService:
                 detail="文章不存在或无权访问。",
             )
         return article
+
+    async def _current_user_model(self) -> User:
+        user = await self.session.get(User, self.current_user.id)
+        if user is None:
+            raise AppError(status_code=401, code="unauthenticated", detail="请先登录。")
+        return user
 
     async def _get_owned_version(
         self,

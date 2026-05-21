@@ -2,11 +2,12 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentUser
+from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.identifiers import new_prefixed_id
 from app.models.auth import AdminAuditLog, AuthSession, UserSecurityEvent
 from app.models.base import utc_now
-from app.models.billing import QuotaBalance, Subscription, UserEntitlement
+from app.models.billing import MembershipGrant, QuotaBalance, Subscription, UserEntitlement
 from app.models.enums import UserRole, UserStatus
 from app.models.users import User
 from app.schemas.admin import (
@@ -21,6 +22,7 @@ from app.services.auth import (
     serialize_subscription,
     serialize_user,
 )
+from app.services.membership import MembershipPolicyService, serialize_grant
 
 
 class AdminUserService:
@@ -35,10 +37,17 @@ class AdminUserService:
         for user in users:
             subscription = await self._subscription(user.id)
             quotas = await self._quota_remaining(user.id)
+            membership = await MembershipPolicyService(
+                session=self.session,
+                settings=get_settings(),
+            ).snapshot(user=user)
+            grants = await self._membership_grants(user.id)
             items.append(
                 AdminUserListItem(
                     **serialize_user(user).model_dump(),
                     subscription=serialize_subscription(subscription),
+                    membership=membership,
+                    membership_grants=[serialize_grant(grant) for grant in grants],
                     quota_remaining=quotas,
                 )
             )
@@ -49,6 +58,11 @@ class AdminUserService:
         subscription = await self._subscription(user.id)
         quotas = await self._quotas(user.id)
         entitlements = await self._entitlements(user.id)
+        membership = await MembershipPolicyService(
+            session=self.session,
+            settings=get_settings(),
+        ).snapshot(user=user)
+        grants = await self._membership_grants(user.id)
         events_result = await self.session.execute(
             select(UserSecurityEvent)
             .where(UserSecurityEvent.user_id == user.id)
@@ -58,6 +72,8 @@ class AdminUserService:
         return AdminUserDetail(
             user=serialize_user(user),
             subscription=serialize_subscription(subscription),
+            membership=membership,
+            membership_grants=[serialize_grant(grant) for grant in grants],
             quotas={quota.quota_type: serialize_quota(quota) for quota in quotas},
             entitlements=entitlements,
             recent_security_events=[
@@ -143,6 +159,14 @@ class AdminUserService:
             select(UserEntitlement.lookup_key)
             .where(UserEntitlement.user_id == user_id, UserEntitlement.enabled.is_(True))
             .order_by(UserEntitlement.lookup_key.asc())
+        )
+        return list(result.scalars())
+
+    async def _membership_grants(self, user_id: str) -> list[MembershipGrant]:
+        result = await self.session.execute(
+            select(MembershipGrant)
+            .where(MembershipGrant.user_id == user_id)
+            .order_by(MembershipGrant.created_at.desc())
         )
         return list(result.scalars())
 

@@ -233,7 +233,7 @@ def _chain_for_slot(
             chain = configured.get("high_risk_chain")
             if isinstance(chain, list) and chain:
                 return [_normalize_provider(str(provider)) for provider in chain]
-        if context.user_plan == "premium":
+        if context.user_plan in {"vip", "premium", "pro"}:
             chain = configured.get("premium_user_chain")
             if isinstance(chain, list) and chain:
                 return [_normalize_provider(str(provider)) for provider in chain]

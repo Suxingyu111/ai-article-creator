@@ -183,9 +183,52 @@ class Settings(BaseSettings):
     stripe_price_premium: str | None = Field(
         default=None, validation_alias="STRIPE_PRICE_PREMIUM"
     )
+    stripe_price_vip_monthly: str | None = Field(
+        default=None,
+        validation_alias="STRIPE_PRICE_VIP_MONTHLY",
+    )
+    stripe_price_vip_yearly: str | None = Field(
+        default=None,
+        validation_alias="STRIPE_PRICE_VIP_YEARLY",
+    )
+    stripe_price_vip_lifetime: str | None = Field(
+        default=None,
+        validation_alias="STRIPE_PRICE_VIP_LIFETIME",
+    )
     billing_return_url: str = Field(
         default="http://localhost:5173/billing",
         validation_alias="BILLING_RETURN_URL",
+    )
+    stripe_success_url: str | None = Field(default=None, validation_alias="STRIPE_SUCCESS_URL")
+    stripe_cancel_url: str | None = Field(default=None, validation_alias="STRIPE_CANCEL_URL")
+    stripe_customer_portal_return_url: str | None = Field(
+        default=None,
+        validation_alias="STRIPE_CUSTOMER_PORTAL_RETURN_URL",
+    )
+    free_article_generation_limit: int = Field(
+        default=5,
+        validation_alias="FREE_ARTICLE_GENERATION_LIMIT",
+    )
+    free_stock_search_limit: int = Field(default=20, validation_alias="FREE_STOCK_SEARCH_LIMIT")
+    free_allowed_image_providers: str = Field(
+        default="svg,mermaid,iconify,openverse,pexels",
+        validation_alias="FREE_ALLOWED_IMAGE_PROVIDERS",
+    )
+    vip_allowed_image_providers: str = Field(
+        default=(
+            "pexels,unsplash,pixabay,openverse,nano_banana,openai_image,mermaid,iconify,"
+            "local_meme_template,imgflip,giphy,bing_meme,svg"
+        ),
+        validation_alias="VIP_ALLOWED_IMAGE_PROVIDERS",
+    )
+    vip_max_concurrent_runs: int = Field(default=3, validation_alias="VIP_MAX_CONCURRENT_RUNS")
+    vip_max_asset_slots_per_article: int = Field(
+        default=13,
+        validation_alias="VIP_MAX_ASSET_SLOTS_PER_ARTICLE",
+    )
+    admin_membership_bypass_enabled: bool = Field(
+        default=True,
+        validation_alias="ADMIN_MEMBERSHIP_BYPASS_ENABLED",
     )
     s3_endpoint: str | None = Field(default=None, validation_alias="S3_ENDPOINT")
     s3_access_key_id: str | None = Field(default=None, validation_alias="S3_ACCESS_KEY_ID")

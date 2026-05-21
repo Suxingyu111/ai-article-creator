@@ -1,7 +1,16 @@
 export type UserRole = 'user' | 'admin'
 export type UserStatus = 'active' | 'disabled' | 'deleted'
-export type PlanCode = 'free' | 'pro' | 'premium'
-export type SubscriptionStatus = 'active' | 'past_due' | 'cancelled' | 'trialing'
+export type PlanCode = 'free' | 'vip' | 'pro' | 'premium'
+export type SubscriptionStatus =
+  | 'active'
+  | 'past_due'
+  | 'cancelled'
+  | 'trialing'
+  | 'expired'
+  | 'refunded'
+  | 'revoked'
+export type BillingCycle = 'monthly' | 'yearly' | 'lifetime'
+export type MembershipTier = 'free' | 'vip' | 'admin'
 
 export interface UserSummary {
   id: string
@@ -19,6 +28,7 @@ export interface UserSummary {
 export interface SubscriptionSummary {
   plan: PlanCode
   status: SubscriptionStatus
+  billing_cycle?: BillingCycle | null
   current_period_start?: string | null
   current_period_end?: string | null
 }
@@ -38,6 +48,27 @@ export interface AuthSessionResponse {
   entitlements: string[]
   quotas: Record<string, QuotaSummary>
   csrf_token?: string | null
+}
+
+export interface MembershipQuotaSnapshot {
+  mode: 'limited' | 'unlimited'
+  period?: string | null
+  limit_value?: number | null
+  used_value: number
+  remaining_value?: number | null
+}
+
+export interface MembershipSnapshot {
+  tier: MembershipTier
+  plan: 'free' | 'vip'
+  billing_cycle?: BillingCycle | null
+  status: string
+  unlimited_usage: boolean
+  current_period_end?: string | null
+  source: string
+  entitlements: string[]
+  allowed_providers: string[]
+  quotas: Record<string, MembershipQuotaSnapshot>
 }
 
 export interface RegisterRequest {

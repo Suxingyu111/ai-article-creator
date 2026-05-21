@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentUser, get_current_user, get_db_session, require_csrf
+from app.core.config import Settings, get_settings
 from app.models.enums import ArticleStatus
 from app.schemas.articles import (
     ArticleAssetRead,
@@ -31,8 +32,9 @@ def get_article_service(
 def get_article_assistant_service(
     session: AsyncSession = Depends(get_db_session),
     current_user: CurrentUser = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
 ) -> ArticleAssistantService:
-    return ArticleAssistantService(session=session, current_user=current_user)
+    return ArticleAssistantService(session=session, current_user=current_user, settings=settings)
 
 
 @router.get("", response_model=ArticleListResponse)

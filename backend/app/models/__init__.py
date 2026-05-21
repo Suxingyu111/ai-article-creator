@@ -8,7 +8,14 @@ from app.models.auth import (
     UserSecurityEvent,
 )
 from app.models.base import Base
-from app.models.billing import QuotaBalance, QuotaTransaction, Subscription, UserEntitlement
+from app.models.billing import (
+    MembershipGrant,
+    MembershipUsageEvent,
+    QuotaBalance,
+    QuotaTransaction,
+    Subscription,
+    UserEntitlement,
+)
 from app.models.events import RunEvent
 from app.models.observability import AgentExecutionLog
 from app.models.stripe import StripeEvent
@@ -26,6 +33,8 @@ __all__ = [
     "AuthSession",
     "Base",
     "EmailVerificationToken",
+    "MembershipGrant",
+    "MembershipUsageEvent",
     "PasswordResetToken",
     "QuotaBalance",
     "QuotaTransaction",

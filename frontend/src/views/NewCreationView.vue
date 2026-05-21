@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive } from 'vue'
+import { computed, onMounted, reactive } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { MagicStick } from '@element-plus/icons-vue'
@@ -7,10 +7,12 @@ import { MagicStick } from '@element-plus/icons-vue'
 import AppShell from '../layouts/AppShell.vue'
 import QuotaPanel from '../components/QuotaPanel.vue'
 import { useArticleRunsStore } from '../stores/articleRuns'
+import { useAuthStore } from '../stores/auth'
 import type { ArticleRunCreateRequest, VisualStrategy } from '../types/articleRuns'
 
 const router = useRouter()
 const store = useArticleRunsStore()
+const auth = useAuthStore()
 
 const form = reactive<ArticleRunCreateRequest>({
   topic: 'AI 如何改变个人知识管理',
@@ -38,6 +40,25 @@ const visualOptions: Array<{ label: string; value: VisualStrategy }> = [
   { label: '表情包搜索', value: 'bing_meme' },
   { label: 'SVG 概念图', value: 'svg' },
 ]
+
+const allowedProviders = computed(() => new Set(auth.membership?.allowed_providers ?? []))
+
+const resolvedVisualOptions = computed(() =>
+  visualOptions.map((option) => ({
+    ...option,
+    disabled: allowedProviders.value.size > 0 && !allowedProviders.value.has(option.value),
+  })),
+)
+
+onMounted(async () => {
+  await auth.refreshMembership()
+  if (allowedProviders.value.size > 0) {
+    const filtered = (form.visual_preference ?? []).filter((provider) =>
+      allowedProviders.value.has(provider),
+    )
+    form.visual_preference = filtered.length ? filtered : ['svg']
+  }
+})
 
 async function submit() {
   try {
@@ -89,13 +110,17 @@ async function submit() {
           <el-form-item label="配图偏好">
             <el-checkbox-group v-model="form.visual_preference">
               <el-checkbox-button
-                v-for="option in visualOptions"
+                v-for="option in resolvedVisualOptions"
                 :key="option.value"
                 :value="option.value"
+                :disabled="option.disabled"
               >
-                {{ option.label }}
+                {{ option.label }}{{ option.disabled ? ' · VIP' : '' }}
               </el-checkbox-button>
             </el-checkbox-group>
+            <small v-if="auth.membership?.tier === 'free'" class="field-hint">
+              免费用户仅开放低成本图片来源，升级 VIP 可使用全部来源。
+            </small>
           </el-form-item>
           <el-form-item label="确认模式">
             <el-radio-group v-model="form.hitl_mode">
