@@ -22,21 +22,53 @@ def render_provider_svg(
     label: str,
     variant: str = "concept",
 ) -> bytes:
-    title = escape_svg_text(slot.caption, limit=80)
-    intent = escape_svg_text(slot.visual_intent, limit=120)
-    excerpt = escape_svg_text(slot.paragraph_excerpt, limit=120)
+    aria_title = escape_svg_text(slot.caption, limit=80)
+    title = _svg_text_block(
+        slot.caption,
+        x=104,
+        y=220,
+        fill="#0f172a",
+        font_size=40,
+        font_weight="700",
+        max_units=42,
+        max_lines=2,
+        line_height=50,
+        limit=96,
+    )
+    intent = _svg_text_block(
+        slot.visual_intent,
+        x=104,
+        y=316,
+        fill="#334155",
+        font_size=25,
+        max_units=66,
+        max_lines=2,
+        line_height=34,
+        limit=132,
+    )
+    excerpt = _svg_text_block(
+        slot.paragraph_excerpt,
+        x=104,
+        y=548,
+        fill="#64748b",
+        font_size=21,
+        max_units=78,
+        max_lines=2,
+        line_height=30,
+        limit=140,
+    )
     label_text = escape_svg_text(label, limit=48)
     stroke, background, accent = _PALETTE.get(provider, _PALETTE["svg"])
     body = _variant_body(variant=variant, stroke=stroke, accent=accent)
-    svg = f"""<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675" role="img" aria-label="{title}">
+    svg = f"""<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675" role="img" aria-label="{aria_title}">
   <rect width="1200" height="675" fill="{background}"/>
   <rect x="60" y="58" width="1080" height="559" rx="30" fill="#ffffff" stroke="{stroke}" stroke-width="4"/>
   <rect x="92" y="92" width="238" height="54" rx="27" fill="{stroke}"/>
   <text x="120" y="128" fill="#ffffff" font-family="Arial, sans-serif" font-size="26" font-weight="700">{label_text}</text>
   {body}
-  <text x="104" y="232" fill="#0f172a" font-family="Arial, sans-serif" font-size="44" font-weight="700">{title}</text>
-  <text x="104" y="304" fill="#334155" font-family="Arial, sans-serif" font-size="28">{intent}</text>
-  <text x="104" y="544" fill="#64748b" font-family="Arial, sans-serif" font-size="22">{excerpt}</text>
+  {title}
+  {intent}
+  {excerpt}
 </svg>"""
     return sanitize_svg(svg).encode("utf-8")
 
@@ -69,13 +101,14 @@ def _variant_body(*, variant: str, stroke: str, accent: str) -> str:
         )
     if variant == "meme":
         return (
-            f'<circle cx="602" cy="415" r="88" fill="{accent}"/>'
-            '<circle cx="568" cy="390" r="12" fill="#111827"/>'
-            '<circle cx="636" cy="390" r="12" fill="#111827"/>'
-            '<path d="M548 440 Q602 478 656 440" stroke="#111827" stroke-width="10" '
-            'fill="none" stroke-linecap="round"/>'
-            '<path d="M450 330 Q500 260 550 330" stroke="#fb7185" stroke-width="12" '
-            'fill="none" stroke-linecap="round"/>'
+            f'<rect x="176" y="382" width="848" height="92" rx="30" fill="{accent}" '
+            'opacity="0.16"/>'
+            f'<path d="M220 430 H980" stroke="{stroke}" stroke-width="10" '
+            'stroke-linecap="round" opacity="0.18"/>'
+            f'<circle cx="268" cy="430" r="22" fill="{accent}"/>'
+            f'<circle cx="932" cy="430" r="22" fill="{accent}"/>'
+            f'<path d="M332 430 C444 372 540 488 650 424 C764 358 848 416 914 384" '
+            f'stroke="{stroke}" stroke-width="11" fill="none" stroke-linecap="round"/>'
         )
     if variant == "photo":
         return (
@@ -96,3 +129,76 @@ def _variant_body(*, variant: str, stroke: str, accent: str) -> str:
         f'<circle cx="512" cy="360" r="32" fill="{accent}"/>'
         f'<circle cx="872" cy="278" r="32" fill="{accent}"/>'
     )
+
+
+def _svg_text_block(
+    value: str,
+    *,
+    x: int,
+    y: int,
+    fill: str,
+    font_size: int,
+    max_units: int,
+    max_lines: int,
+    line_height: int,
+    limit: int,
+    font_weight: str | None = None,
+) -> str:
+    attrs = (
+        f'x="{x}" y="{y}" fill="{fill}" font-family="Arial, sans-serif" '
+        f'font-size="{font_size}"'
+    )
+    if font_weight:
+        attrs = f'{attrs} font-weight="{font_weight}"'
+    tspans = []
+    for index, line in enumerate(_wrap_svg_lines(value, max_units=max_units, max_lines=max_lines, limit=limit)):
+        dy = 0 if index == 0 else line_height
+        tspans.append(f'<tspan x="{x}" dy="{dy}">{escape_svg_text(line, limit=limit)}</tspan>')
+    return f'<text {attrs}>{"".join(tspans)}</text>'
+
+
+def _wrap_svg_lines(
+    value: str,
+    *,
+    max_units: int,
+    max_lines: int,
+    limit: int,
+) -> list[str]:
+    text = " ".join(value.strip().split())[:limit]
+    if not text:
+        return [""]
+    lines: list[str] = []
+    current = ""
+    current_units = 0
+    for char in text:
+        char_units = _char_units(char)
+        if current and current_units + char_units > max_units:
+            lines.append(current)
+            current = char
+            current_units = char_units
+            if len(lines) == max_lines:
+                break
+            continue
+        current += char
+        current_units += char_units
+    if len(lines) < max_lines and current:
+        lines.append(current)
+    consumed = sum(len(line) for line in lines)
+    if consumed < len(text) and lines:
+        lines[-1] = _trim_with_ellipsis(lines[-1], max_units=max_units)
+    return lines or [text[:max_units]]
+
+
+def _char_units(char: str) -> int:
+    return 1 if ord(char) < 128 else 2
+
+
+def _trim_with_ellipsis(value: str, *, max_units: int) -> str:
+    suffix = "..."
+    while value and _line_units(f"{value}{suffix}") > max_units:
+        value = value[:-1]
+    return f"{value}{suffix}"
+
+
+def _line_units(value: str) -> int:
+    return sum(_char_units(char) for char in value)

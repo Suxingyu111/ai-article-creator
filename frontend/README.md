@@ -25,10 +25,31 @@ npm run dev
 
 默认 Vite 开发服务器运行在 `http://localhost:5173`，并将 `/api` 和 `/generated-assets` 代理到 `http://127.0.0.1:8000`。
 
-如果后端运行在其他地址，可以创建 `.env.local`：
+前端配置模板在 `frontend/.env.example`。本地开发时复制一份为 `.env.local`，只在 `.env.local` 中填写你的本地后端地址：
 
 ```bash
-VITE_API_BASE_URL=http://127.0.0.1:8000
+cp .env.example .env.local
+```
+
+## 配置项
+
+| 变量 | 怎么配置 |
+| --- | --- |
+| `VITE_API_PROXY_TARGET` | Vite 开发服务器代理目标。后端不是 `http://127.0.0.1:8000` 时改这里，例如 `http://127.0.0.1:8001`。本地开发推荐配置这个变量，让浏览器请求保持同源 `/api`，避免 Cookie 和 CORS 问题。 |
+| `VITE_API_BASE_URL` | 浏览器直接请求后端的 API base URL。生产前端和后端不同域名部署、且不通过反向代理同源转发时填写；本地开发通常留空。 |
+
+本地常用 `.env.local` 示例：
+
+```bash
+VITE_API_BASE_URL=
+VITE_API_PROXY_TARGET=http://127.0.0.1:8000
+```
+
+如果后端运行在 `8001`：
+
+```bash
+VITE_API_BASE_URL=
+VITE_API_PROXY_TARGET=http://127.0.0.1:8001
 ```
 
 ## 验证命令

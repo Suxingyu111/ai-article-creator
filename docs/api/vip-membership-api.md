@@ -4,7 +4,7 @@
 
 - 状态：Approved
 - 创建日期：2026-05-21
-- 适用范围：会员快照、Stripe Checkout、Stripe Customer Portal、Stripe webhook、管理员会员授权与撤销
+- 适用范围：会员快照、VIP 计划、Stripe Checkout、支付记录、Stripe Customer Portal、Stripe webhook、管理员会员授权与撤销
 
 ## 1. 通用规则
 
@@ -106,7 +106,49 @@ interface MembershipSnapshot {
 | 401 | `unauthenticated` | 未登录。 |
 | 403 | `account_disabled` | 账号不可用。 |
 
-## 3. 创建 Stripe Checkout Session
+## 3. 获取 VIP 计划
+
+```http
+GET /api/billing/plans
+```
+
+权限：
+
+- 登录用户。
+
+成功响应：
+
+```json
+{
+  "plans": [
+    {
+      "plan": "vip",
+      "billing_cycle": "monthly",
+      "name": "VIP 月度",
+      "amount": 1900,
+      "currency": "usd",
+      "mode": "subscription",
+      "features": ["不限文章生成", "全部图片来源", "AI 生图和高级导出"]
+    }
+  ]
+}
+```
+
+前端 TypeScript 建议：
+
+```ts
+interface BillingPlan {
+  plan: 'vip'
+  billing_cycle: 'monthly' | 'yearly' | 'lifetime'
+  name: string
+  amount: number
+  currency: string
+  mode: 'subscription' | 'payment'
+  features: string[]
+}
+```
+
+## 4. 创建 Stripe Checkout Session
 
 ```http
 POST /api/billing/checkout-sessions
@@ -138,7 +180,9 @@ POST /api/billing/checkout-sessions
 ```json
 {
   "checkout_url": "https://checkout.stripe.com/...",
-  "session_id": "cs_test_123"
+  "session_id": "cs_test_123",
+  "payment_record_id": "pay_123",
+  "order_no": "AIAC20260521A1B2C3D4"
 }
 ```
 
@@ -146,7 +190,10 @@ POST /api/billing/checkout-sessions
 
 - `monthly` 和 `yearly` 使用 Stripe Checkout `mode=subscription`。
 - `lifetime` 使用 Stripe Checkout `mode=payment`。
-- 后端会创建或复用 Stripe Customer，并把 `user_id`、`plan`、`billing_cycle` 写入 session metadata。
+- 后端会创建或复用 Stripe Customer。
+- 后端会先创建 `payment_records`，再创建 Stripe Checkout Session。
+- 后端会把 `user_id`、`payment_record_id`、`order_no`、`plan`、`billing_cycle` 写入 session metadata。
+- 创建 Stripe Checkout Session 时使用 `checkout:{payment_record_id}` 作为 Stripe idempotency key。
 
 常见错误：
 
@@ -156,7 +203,116 @@ POST /api/billing/checkout-sessions
 | 422 | `invalid_billing_cycle` | 请求周期非法。 |
 | 503 | `stripe_not_configured` | Stripe secret key 或 price 未配置。 |
 
-## 4. 创建 Stripe Customer Portal Session
+## 5. 查询 Checkout 状态
+
+```http
+GET /api/billing/checkout-sessions/{session_id}/status
+```
+
+权限：
+
+- 登录用户。
+- 只能查询自己的 Checkout Session。
+
+成功响应：
+
+```json
+{
+  "session_id": "cs_test_123",
+  "payment_record_id": "pay_123",
+  "order_no": "AIAC20260521A1B2C3D4",
+  "status": "active",
+  "fulfillment_status": "fulfilled",
+  "membership": {
+    "tier": "vip",
+    "plan": "vip",
+    "billing_cycle": "yearly",
+    "status": "active",
+    "unlimited_usage": true,
+    "source": "stripe_subscription",
+    "entitlements": [],
+    "allowed_providers": [],
+    "quotas": {}
+  }
+}
+```
+
+常见错误：
+
+| HTTP | code | 说明 |
+| --- | --- | --- |
+| 404 | `payment_record_not_found` | 支付记录不存在，或不属于当前用户。 |
+
+## 6. 查询支付记录
+
+```http
+GET /api/billing/payment-records
+GET /api/billing/payment-records/{payment_record_id}
+```
+
+权限：
+
+- 登录用户。
+- 普通用户只能查看自己的支付记录。
+
+列表成功响应：
+
+```json
+{
+  "items": [
+    {
+      "id": "pay_123",
+      "order_no": "AIAC20260521A1B2C3D4",
+      "plan": "vip",
+      "billing_cycle": "yearly",
+      "mode": "subscription",
+      "status": "active",
+      "fulfillment_status": "fulfilled",
+      "amount_total": 19000,
+      "currency": "usd",
+      "period_start": "2026-05-21T00:00:00Z",
+      "period_end": "2027-05-21T00:00:00Z",
+      "paid_at": "2026-05-21T00:00:10Z",
+      "hosted_invoice_url": "https://invoice.stripe.com/...",
+      "invoice_pdf": "https://pay.stripe.com/invoice/..."
+    }
+  ],
+  "next_cursor": null
+}
+```
+
+支付状态：
+
+| status | 说明 |
+| --- | --- |
+| `created` | 内部支付记录已创建。 |
+| `open` | Checkout 已创建，等待用户支付。 |
+| `paid` | Stripe 已确认支付。 |
+| `active` | 支付已完成且会员权益已开通。 |
+| `past_due` | 订阅付款异常。 |
+| `failed` | 支付失败。 |
+| `canceled` | 支付或订阅已取消。 |
+| `expired` | Checkout 或订阅已过期。 |
+| `refunded` | 已退款。 |
+| `disputed` | 争议处理中。 |
+
+履约状态：
+
+| fulfillment_status | 说明 |
+| --- | --- |
+| `pending` | 等待 webhook 履约。 |
+| `fulfilled` | 已完成会员开通或周期刷新。 |
+| `failed` | 履约失败。 |
+| `reverted` | 已因退款或争议回滚。 |
+| `ignored` | 不需要履约。 |
+
+常见错误：
+
+| HTTP | code | 说明 |
+| --- | --- | --- |
+| 404 | `payment_record_not_found` | 支付记录不存在，或不属于当前用户。 |
+
+## 7. 创建 Stripe Customer Portal Session
 
 ```http
 POST /api/billing/customer-portal-sessions
@@ -187,7 +343,7 @@ POST /api/billing/customer-portal-sessions
 | 409 | `stripe_customer_missing` | 当前用户还没有 Stripe customer。 |
 | 503 | `stripe_not_configured` | Stripe secret key 未配置。 |
 
-## 5. Stripe Webhook
+## 8. Stripe Webhook
 
 ```http
 POST /api/billing/stripe/webhook
@@ -229,13 +385,16 @@ POST /api/billing/stripe/webhook
 
 | Stripe event | 行为 |
 | --- | --- |
-| `checkout.session.completed` | 创建或更新 VIP 订阅；永久会员创建 `membership_grants`。 |
+| `checkout.session.completed` | 更新 `payment_records`；创建或更新 VIP 订阅；永久会员创建 `membership_grants`。 |
+| `checkout.session.async_payment_succeeded` | 按 Checkout 成功逻辑履约。 |
+| `checkout.session.async_payment_failed` | 标记支付失败，不开通会员。 |
+| `checkout.session.expired` | 标记支付会话过期。 |
 | `customer.subscription.created` | 创建或更新订阅记录。 |
 | `customer.subscription.updated` | 同步状态、周期和取消标记。 |
 | `customer.subscription.deleted` | 标记订阅取消。 |
-| `invoice.paid` | 标记订阅 active。 |
-| `invoice.payment_failed` | 标记订阅 past_due。 |
-| `charge.refunded` / `refund.created` / `charge.dispute.created` | 尝试撤销对应永久会员授权。 |
+| `invoice.paid` | 创建或更新续费支付记录，标记订阅 active。 |
+| `invoice.payment_failed` | 创建或更新失败支付记录，标记订阅 past_due。 |
+| `charge.refunded` / `refund.created` / `charge.dispute.created` | 标记退款或争议，尝试撤销对应永久会员授权。 |
 | `entitlements.active_entitlement_summary.updated` | 同步 Stripe entitlement lookup key 到内部权益。 |
 
 常见错误：
@@ -246,7 +405,7 @@ POST /api/billing/stripe/webhook
 | 400 | `stripe_signature_invalid` | 签名校验失败。 |
 | 503 | `stripe_not_configured` | webhook secret 未配置。 |
 
-## 6. 管理员授予会员
+## 9. 管理员授予会员
 
 ```http
 POST /api/admin/users/{user_id}/membership-grants
@@ -298,7 +457,7 @@ POST /api/admin/users/{user_id}/membership-grants
 - 写入 `admin_audit_logs`，action 为 `membership.grant`。
 - 用户立即获得 VIP 权益。
 
-## 7. 管理员撤销会员授权
+## 10. 管理员撤销会员授权
 
 ```http
 POST /api/admin/users/{user_id}/membership-grants/{grant_id}/revoke
@@ -340,7 +499,7 @@ POST /api/admin/users/{user_id}/membership-grants/{grant_id}/revoke
 - 写入 `admin_audit_logs`，action 为 `membership.revoke`。
 - 撤销后会员上下文重新计算；如果用户仍有其他有效订阅或授权，则不会回退到 free。
 
-## 8. 创作任务会员行为
+## 11. 创作任务会员行为
 
 `POST /api/articles/runs` 在创建任务前新增会员策略判断：
 
@@ -360,7 +519,7 @@ POST /api/admin/users/{user_id}/membership-grants/{grant_id}/revoke
 | 403 | `quota_insufficient` | 免费用户文章生成额度不足。 |
 | 429 | `membership_concurrent_run_limit` | 同时进行的任务达到会员保护上限。 |
 
-## 9. AI 编辑助手和素材调整会员行为
+## 12. AI 编辑助手和素材调整会员行为
 
 AI 编辑助手接口：
 
@@ -390,7 +549,7 @@ POST /api/assets/{asset_id}/detach
 - 第三方图库素材仍禁止直接 `edit_image`，返回 `asset_revision_license_restricted`。
 - 成功调用图库、AI 生图或表情包 provider 后会写入额度扣减或 VIP/管理员用量记录。
 
-## 10. 管理员查看会员用量
+## 13. 管理员查看会员用量
 
 ```http
 GET /api/admin/membership-usage
@@ -440,7 +599,7 @@ interface AdminMembershipUsageSummaryItem {
 }
 ```
 
-## 11. 管理员查看 Stripe Webhook 失败
+## 14. 管理员查看 Stripe Webhook 失败
 
 ```http
 GET /api/admin/stripe/webhook-failures

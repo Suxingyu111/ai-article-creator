@@ -46,6 +46,25 @@ async def test_register_creates_session_free_plan_and_quota(client):
 
 
 @pytest.mark.asyncio
+async def test_session_status_restores_csrf_token_for_authenticated_session(client):
+    await register(client, email="restore-csrf@example.com")
+
+    session_response = await client.get("/api/auth/session")
+
+    assert session_response.status_code == 200
+    session_payload = session_response.json()
+    assert session_payload["authenticated"] is True
+    assert session_payload["csrf_token"]
+
+    created = await client.post(
+        "/api/articles/runs",
+        json=create_run_payload(),
+        headers={"X-CSRF-Token": session_payload["csrf_token"]},
+    )
+    assert created.status_code == 201
+
+
+@pytest.mark.asyncio
 async def test_login_rejects_bad_password_without_revealing_account_existence(client):
     auth_payload = await register(client)
     await client.post("/api/auth/logout", headers={"X-CSRF-Token": auth_payload["csrf_token"]})

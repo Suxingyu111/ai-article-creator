@@ -274,21 +274,25 @@ async def test_checkout_and_portal_sessions_use_configured_billing_cycles(client
             class checkout:
                 class sessions:
                     @staticmethod
-                    def create(**kwargs):
-                        captured["checkout"] = kwargs
+                    def create(params=None, options=None):
+                        assert options is not None
+                        captured["checkout"] = params
+                        captured["checkout_options"] = options
                         return {"id": "cs_test_123", "url": "https://checkout.example/session"}
 
             class billing_portal:
                 class sessions:
                     @staticmethod
-                    def create(**kwargs):
-                        captured["portal"] = kwargs
+                    def create(params=None, options=None):
+                        assert options is None
+                        captured["portal"] = params
                         return {"id": "bps_test_123", "url": "https://portal.example/session"}
 
             class customers:
                 @staticmethod
-                def create(**kwargs):
-                    captured["customer"] = kwargs
+                def create(params=None, options=None):
+                    assert options is None
+                    captured["customer"] = params
                     return {"id": "cus_test_123"}
 
     monkeypatch.setattr("app.services.billing.stripe.StripeClient", FakeStripeClient)

@@ -49,11 +49,15 @@ class VisualAssetOrchestrator:
         settings: Settings,
         events: RunEventPublisher,
         registry: ImageServiceRegistry | None = None,
+        ai_client: object | None = None,
     ) -> None:
         self.session = session
         self.settings = settings
         self.events = events
-        self.registry = registry or build_default_image_service_registry(settings=settings)
+        self.registry = registry or build_default_image_service_registry(
+            settings=settings,
+            ai_client=ai_client,
+        )
         self.strategy = ImageServiceStrategy(settings=settings, registry=self.registry)
         self.selector = AssetSelector()
         self.quality_gate = VisualQualityGate()
@@ -578,6 +582,11 @@ class VisualAssetOrchestrator:
                     "svg",
                 }
             )
+        membership_payload = run.input_json.get("membership")
+        unlimited_usage = (
+            isinstance(membership_payload, dict)
+            and bool(membership_payload.get("unlimited_usage"))
+        )
         user_plan = str(run.input_json.get("plan") or "free")
         if user_plan in {"vip", "premium", "pro"}:
             entitlements.update(
@@ -608,6 +617,7 @@ class VisualAssetOrchestrator:
             user_plan=user_plan,
             entitlements=entitlements,
             quota_snapshot=quota_snapshot,
+            unlimited_usage=unlimited_usage,
         )
 
     async def _publish_fallback(

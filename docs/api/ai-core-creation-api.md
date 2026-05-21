@@ -498,12 +498,15 @@ interface ArticleListItem {
 - Provider 失败、低匹配、质量门不通过、下载失败或缺少配置时，会按 `ImageServiceStrategy` 的 `fallback_chain` 尝试下一个 provider。
 - `IMAGE_FALLBACK_POLICY_CONFIG` 可按 `visual_type` 配置独立降级链；配置存在时覆盖模型返回的 provider 偏好。
 - `IMAGE_PROVIDER_POLICY_CONFIG` 可控制 provider 启用状态、必需配置和成本层级。
-- `nano_banana` 会在策略层检查 `ai_image_generation` 权益和剩余额度；额度为 0 时自动跳过并 fallback。
+- `nano_banana` 会在策略层检查 `ai_image_generation` 权益和剩余额度；普通限额用户额度为 0 时自动跳过并 fallback，`membership.unlimited_usage=true` 的 admin / VIP 上下文不会被 0 配额快照误判为耗尽。
 - `openai_image` 使用 `OPENAI_API_KEY` 和 `OPENAI_IMAGE_MODEL`，同样检查 `ai_image_generation` 权益和额度。
+- Openverse 真实搜索会先使用段落/槽位查询词；如果长查询无候选，会追加 `knowledge management`、`team knowledge base`、`workflow`、`office collaboration`、`productivity workspace` 等语义降级查询，避免开放素材源因过窄 query 直接失效。
 - `mermaid` 在真实模式下会检查 `MERMAID_CLI_PATH` 是否可执行；CLI 不可用时自动跳过并 fallback。
-- Mermaid 可根据 `provider_constraints.render_options.output_format` 输出 `svg`、`png` 或 `pdf`；未指定时使用 `MERMAID_DEFAULT_OUTPUT_FORMAT`。
+- Mermaid 可根据 `provider_constraints.render_options.output_format` 输出 `svg`、`png` 或 `pdf`；未指定时使用 `MERMAID_DEFAULT_OUTPUT_FORMAT`。真实 SVG 渲染会通过临时 `configFile` 写入 `htmlLabels=false` 和 `securityLevel=strict`，避免 Mermaid CLI 生成 `foreignObject` 后被 SVG 安全门拒绝。
+- 本地表情包模板、Imgflip、GIPHY 和 Bing 表情包只在配图槽 `intent_tags` 或段落/标题/提示词明确包含表情包、meme、reaction、emoji、幽默、吐槽、玩笑、梗图等社交幽默意图时参与最终 provider 决策。仅因为用户在“全部图片来源”中勾选了表情包来源，不会把严肃段落强制插入表情包；策略会记录 `skipped_providers.reason=meme_intent_missing` 并回退到 `svg` 或后续安全 provider。
 - 外部下载的图库 / 表情包素材必须返回受支持图片 MIME，目前支持 `image/jpeg`、`image/png`、`image/webp` 和 `image/gif`；`text/html` 等响应会被拒绝并触发候选重试或 provider fallback。
 - Iconify 真实模式不会把裸图标直接插入正文，而是先清洗 SVG，再生成带标题、段落意图和来源 metadata 的统一图标卡片 SVG。
+- SVG 概念图在真实模式下会优先调用 `DEEPSEEK_MODEL_FAST` 生成与段落内容、配图意图、标题和关键词一致的原创 SVG 代码；提示词禁止使用 emoji、Unicode 图标或字符画，服务层也会剥离 emoji 符号，修复文本节点里的裸 `<` / `&`，再通过 XML parser 校验 SVG 根节点，并继续经过 SVG 安全规则和大小限制校验。模型不可用、返回非 SVG 或命中安全拦截时，才降级为本地安全 SVG fallback；本地 fallback 会对标题、配图意图和段落摘要做多行 `<tspan>` 换行，避免长中文文本横向溢出。AI 生成成功时，素材 metadata 会包含 `persistence_status=ai_svg_generated`、`generation_mode=ai_svg`、`ai_model` 和 `design_summary`。
 - `metadata.attribution` 保存来源、作者、授权策略和署名要求；`metadata.quality_gate` 保存图文质量门分数、原因和动作；`metadata.derivatives.original` 保存最终入库原始素材。
 
 前端本地开发需要代理 `/generated-assets` 到后端；生产环境需要保证该路径由 API 服务或同域静态服务托管。
@@ -865,7 +868,7 @@ interface ArticleAsset {
 | --- | --- | --- |
 | `DEEPSEEK_API_KEY` | `null` | DeepSeek API key。未配置时使用本地确定性生成器，便于开发验证。 |
 | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | OpenAI 兼容 base URL。 |
-| `DEEPSEEK_MODEL_FAST` | `deepseek-v4-flash` | 标题、大纲和配图分析默认模型。 |
+| `DEEPSEEK_MODEL_FAST` | `deepseek-v4-flash` | 标题、大纲、配图分析和 SVG 概念图生成默认模型。 |
 | `DEEPSEEK_MODEL_PRO` | `deepseek-v4-pro` | 正文生成默认模型。 |
 | `AI_REQUEST_TIMEOUT_SECONDS` | `120` | 非流式请求超时。 |
 | `AI_STREAM_READ_TIMEOUT_SECONDS` | `300` | 流式读取超时预留。 |

@@ -15,6 +15,7 @@ from app.models import Base
 @pytest_asyncio.fixture(autouse=True)
 async def isolate_runtime_settings(monkeypatch):
     monkeypatch.setenv("ARTICLE_GENERATION_DISPATCH_MODE", "disabled")
+    monkeypatch.setenv("COOKIE_SECURE", "false")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()

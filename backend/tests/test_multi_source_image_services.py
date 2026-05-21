@@ -19,7 +19,15 @@ from app.models.events import RunEvent
 from app.models.users import User
 from app.services.asset_selection import AssetSelector
 from app.services.images.base import ImageServiceContext
-from app.services.images.providers import IconifyIconService, PexelsImageSearchService
+from app.services.images.providers import (
+    BingMemeImageService,
+    GiphyMemeService,
+    IconifyIconService,
+    MermaidDiagramService,
+    OpenverseImageSearchService,
+    PexelsImageSearchService,
+    SvgConceptDiagramService,
+)
 from app.services.images.registry import build_default_image_service_registry
 from app.services.images.storage import LocalAssetStorageService, TencentCosAssetStorageService
 from app.services.images.strategy import ImageServiceStrategy
@@ -79,6 +87,41 @@ def _context() -> ImageServiceContext:
         },
         quota_snapshot={"ai_image_generation": 10, "stock_search": 100, "meme_search": 20},
     )
+
+
+def _unlimited_context() -> ImageServiceContext:
+    return ImageServiceContext(
+        run_id="run_unlimited_source",
+        article_id="article_unlimited_source",
+        user_id="user_unlimited_source",
+        target_platform="wechat_longform",
+        user_plan="vip",
+        entitlements={
+            "pexels_search",
+            "nano_banana",
+            "ai_image_generation",
+            "mermaid",
+            "iconify",
+            "meme_search",
+            "stock_search",
+            "svg",
+        },
+        quota_snapshot={"ai_image_generation": 0, "stock_search": 0, "meme_search": 0},
+        unlimited_usage=True,
+    )
+
+
+class _FakeAISvgClient:
+    def __init__(self, svg: str) -> None:
+        self.svg = svg
+        self.calls: list[dict[str, object]] = []
+
+    async def complete_json(self, **kwargs: object) -> dict[str, str]:
+        self.calls.append(kwargs)
+        return {
+            "svg": self.svg,
+            "design_summary": "用知识库、复盘和发布闭环表达文章段落中的工作流。",
+        }
 
 
 def test_image_service_strategy_selects_provider_by_visual_type() -> None:
@@ -159,6 +202,18 @@ def test_image_service_strategy_selects_provider_by_visual_type() -> None:
         assert "svg" in decision.fallback_chain or expected_provider == "bing_meme"
 
 
+def test_default_registry_injects_ai_client_into_svg_provider() -> None:
+    ai_client = object()
+    registry = build_default_image_service_registry(
+        settings=Settings(environment="test"),
+        ai_client=ai_client,
+    )
+
+    service = registry.get("svg")
+
+    assert service.ai_client is ai_client
+
+
 def test_image_service_strategy_respects_quota_and_mermaid_availability() -> None:
     context = ImageServiceContext(
         run_id="run_strategy_guard",
@@ -206,6 +261,51 @@ def test_image_service_strategy_respects_quota_and_mermaid_availability() -> Non
     assert diagram_decision.selected_provider == "svg"
     assert {"provider": "mermaid", "reason": "MERMAID_CLI_unavailable"} in (
         diagram_decision.skipped_providers
+    )
+
+
+def test_image_service_strategy_does_not_exhaust_unlimited_usage() -> None:
+    settings = Settings(
+        environment="test",
+        asset_provider_mock_mode=False,
+        gemini_api_key="test-gemini-key",
+        pexels_api_key="test-pexels-key",
+        giphy_api_key="test-giphy-key",
+    )
+    registry = build_default_image_service_registry(settings=settings)
+    strategy = ImageServiceStrategy(settings=settings, registry=registry)
+
+    image_decision = strategy.decide(
+        slot=_slot(
+            slot_id="image_unlimited",
+            visual_type="generated_image",
+            provider_preference=["nano_banana", "svg"],
+            excerpt="原创封面需要表达 AI 图文创作平台的未来感。",
+            intent="原创科技封面插画",
+        ),
+        context=_unlimited_context(),
+    )
+    meme_decision = strategy.decide(
+        slot=_slot(
+            slot_id="meme_unlimited",
+            visual_type="humor_meme",
+            provider_preference=["giphy", "local_meme_template"],
+            excerpt="图库图片跑题时，创作者会露出无奈表情。",
+            intent="图片跑题的无奈表情包",
+            tags=["humor", "meme"],
+        ),
+        context=_unlimited_context(),
+    )
+
+    assert image_decision.selected_provider == "nano_banana"
+    assert not any(
+        item["reason"] == "ai_image_generation_quota_exhausted"
+        for item in image_decision.skipped_providers
+    )
+    assert meme_decision.selected_provider == "giphy"
+    assert not any(
+        item["reason"] == "meme_search_quota_exhausted"
+        for item in meme_decision.skipped_providers
     )
 
 
@@ -302,6 +402,131 @@ async def test_all_image_services_generate_related_assets_and_store_locally(
 
 
 @pytest.mark.asyncio
+async def test_svg_concept_service_uses_ai_generated_svg_for_article_content() -> None:
+    ai_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" '
+        'viewBox="0 0 1200 675" role="img" aria-label="知识库复盘闭环">'
+        '<rect width="1200" height="675" fill="#f7fafc"/>'
+        '<text x="120" y="120">知识库沉淀</text>'
+        '<text x="480" y="330">复盘仪表盘</text>'
+        '<text x="820" y="540">内容发布闭环</text>'
+        "</svg>"
+    )
+    ai_client = _FakeAISvgClient(ai_svg)
+    service = SvgConceptDiagramService(
+        settings=Settings(environment="test", asset_provider_mock_mode=False),
+        ai_client=ai_client,
+    )
+    slot = _slot(
+        slot_id="ai_svg",
+        visual_type="concept_svg",
+        provider_preference=["svg"],
+        excerpt="团队把知识库沉淀、复盘仪表盘和内容发布串成一个可追踪闭环。",
+        intent="展示知识库复盘到内容发布的闭环流程",
+    )
+
+    candidates = await service.collect_candidates(slot=slot, context=_context())
+    selected = AssetSelector().select_best(slot=slot, candidates=candidates)
+    payload = await service.generate_payload(slot=slot, selected=selected, context=_context())
+
+    content = payload.content.decode("utf-8")
+    prompt_text = "\n".join(
+        str(message.get("content", "")) for message in ai_client.calls[0]["messages"]  # type: ignore[index,union-attr]
+    )
+    assert content == ai_svg
+    assert "知识库沉淀" in content
+    assert "复盘仪表盘" in content
+    assert "内容发布闭环" in content
+    assert "团队把知识库沉淀、复盘仪表盘和内容发布串成一个可追踪闭环" in prompt_text
+    assert "展示知识库复盘到内容发布的闭环流程" in prompt_text
+    assert payload.metadata["persistence_status"] == "ai_svg_generated"
+    assert payload.metadata["generation_mode"] == "ai_svg"
+    assert payload.metadata["design_summary"] == "用知识库、复盘和发布闭环表达文章段落中的工作流。"
+
+
+@pytest.mark.asyncio
+async def test_svg_concept_service_falls_back_when_ai_svg_is_invalid() -> None:
+    service = SvgConceptDiagramService(
+        settings=Settings(environment="test", asset_provider_mock_mode=False),
+        ai_client=_FakeAISvgClient("这不是 SVG"),
+    )
+    slot = _slot(
+        slot_id="invalid_ai_svg",
+        visual_type="concept_svg",
+        provider_preference=["svg"],
+        excerpt="运营团队需要用一个流程图说明选题、生成、审核和发布的关系。",
+        intent="展示选题生成审核发布流程",
+    )
+
+    candidates = await service.collect_candidates(slot=slot, context=_context())
+    selected = AssetSelector().select_best(slot=slot, candidates=candidates)
+    payload = await service.generate_payload(slot=slot, selected=selected, context=_context())
+
+    content = payload.content.decode("utf-8")
+    assert content.startswith("<svg")
+    assert "SVG 示意图" in content
+    assert payload.metadata["persistence_status"] == "concept_svg_generated"
+    assert "generation_mode" not in payload.metadata
+
+
+@pytest.mark.asyncio
+async def test_svg_concept_service_strips_emoji_symbols_from_ai_svg() -> None:
+    service = SvgConceptDiagramService(
+        settings=Settings(environment="test", asset_provider_mock_mode=False),
+        ai_client=_FakeAISvgClient(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675">'
+            "<text>📊 数据驱动</text><text>⚡ 重复低效</text>"
+            "</svg>"
+        ),
+    )
+    slot = _slot(
+        slot_id="emoji_ai_svg",
+        visual_type="concept_svg",
+        provider_preference=["svg"],
+        excerpt="复盘仪表盘要展示数据驱动和重复低效之间的对比。",
+        intent="展示数据驱动复盘对比",
+    )
+
+    candidates = await service.collect_candidates(slot=slot, context=_context())
+    selected = AssetSelector().select_best(slot=slot, candidates=candidates)
+    payload = await service.generate_payload(slot=slot, selected=selected, context=_context())
+
+    content = payload.content.decode("utf-8")
+    assert "📊" not in content
+    assert "⚡" not in content
+    assert "数据驱动" in content
+    assert "重复低效" in content
+    assert payload.metadata["persistence_status"] == "ai_svg_generated"
+
+
+@pytest.mark.asyncio
+async def test_svg_concept_service_repairs_text_xml_entities_from_ai_svg() -> None:
+    service = SvgConceptDiagramService(
+        settings=Settings(environment="test", asset_provider_mock_mode=False),
+        ai_client=_FakeAISvgClient(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675">'
+            "<text>仅覆盖<5%样本 & 长尾风险</text>"
+            "</svg>"
+        ),
+    )
+    slot = _slot(
+        slot_id="xml_entity_ai_svg",
+        visual_type="concept_svg",
+        provider_preference=["svg"],
+        excerpt="传统复盘只能覆盖少量样本，容易忽略长尾风险。",
+        intent="展示传统复盘样本覆盖不足",
+    )
+
+    candidates = await service.collect_candidates(slot=slot, context=_context())
+    selected = AssetSelector().select_best(slot=slot, candidates=candidates)
+    payload = await service.generate_payload(slot=slot, selected=selected, context=_context())
+
+    content = payload.content.decode("utf-8")
+    assert "仅覆盖&lt;5%样本 &amp; 长尾风险" in content
+    assert payload.metadata["persistence_status"] == "ai_svg_generated"
+
+
+@pytest.mark.asyncio
 async def test_iconify_generates_semantic_icon_card_from_remote_svg() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/search":
@@ -356,6 +581,243 @@ async def test_iconify_generates_semantic_icon_card_from_remote_svg() -> None:
     assert "效率、质量、可追踪性" in content
     assert "lucide:sparkles" in payload.metadata["icon_id"]
     assert payload.metadata["card_template"] == "semantic_icon_card"
+
+
+@pytest.mark.asyncio
+async def test_iconify_retries_with_compact_keyword_when_phrase_has_no_candidates() -> None:
+    requested_queries: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/search":
+            query = request.url.params["query"]
+            requested_queries.append(query)
+            if query != "workflow":
+                return httpx.Response(
+                    200,
+                    json={"icons": [], "total": 0, "limit": 32, "start": 0, "collections": {}},
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "icons": ["lucide:workflow"],
+                    "collections": {
+                        "lucide": {
+                            "name": "Lucide",
+                            "license": {"title": "ISC", "spdx": "ISC"},
+                        }
+                    },
+                },
+            )
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        service = IconifyIconService(
+            settings=Settings(environment="test", asset_provider_mock_mode=False),
+            http_client=client,
+        )
+        slot = _slot(
+            slot_id="iconify_phrase",
+            visual_type="icon",
+            provider_preference=["iconify", "svg"],
+            excerpt="用工作流把知识库、复盘与内容生成串起来。",
+            intent="workflow diagram productivity loop knowledge management",
+        )
+        candidates = await service.collect_candidates(slot=slot, context=_context())
+
+    assert requested_queries[:2] == [
+        "workflow diagram productivity loop knowledge management",
+        "workflow",
+    ]
+    assert candidates[0].raw_metadata["query"] == "workflow"
+    assert candidates[0].raw_metadata["icon_id"] == "lucide:workflow"
+
+
+@pytest.mark.asyncio
+async def test_openverse_retries_with_semantic_fallback_query() -> None:
+    requested_queries: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/images/":
+            query = request.url.params["q"]
+            requested_queries.append(query)
+            if query != "knowledge management":
+                return httpx.Response(200, json={"result_count": 0, "results": []})
+            return httpx.Response(
+                200,
+                json={
+                    "result_count": 1,
+                    "results": [
+                        {
+                            "id": "openverse_1",
+                            "url": "https://images.example.test/knowledge.jpg",
+                            "thumbnail": "https://images.example.test/knowledge-thumb.jpg",
+                            "foreign_landing_url": "https://openverse.org/image/openverse_1",
+                            "title": "Knowledge management workflow",
+                            "creator": "Tester",
+                            "creator_url": "https://example.test/tester",
+                            "license": "cc0",
+                            "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+                            "source": "test",
+                        }
+                    ],
+                },
+            )
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        service = OpenverseImageSearchService(
+            settings=Settings(environment="test", asset_provider_mock_mode=False),
+            http_client=client,
+        )
+        slot = _slot(
+            slot_id="openverse_fallback",
+            visual_type="real_photo",
+            provider_preference=["openverse", "svg"],
+            excerpt="团队知识库通过工作流沉淀资料并触发复盘。",
+            intent="workflow diagram productivity loop knowledge management",
+        )
+        candidates = await service.collect_candidates(slot=slot, context=_context())
+
+    assert requested_queries[:2] == [
+        "workflow diagram productivity loop knowledge management",
+        "knowledge management",
+    ]
+    assert candidates[0].provider == "openverse"
+    assert candidates[0].raw_metadata["query"] == "knowledge management"
+
+
+@pytest.mark.asyncio
+async def test_mermaid_cli_uses_safe_svg_config(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    captured_config = ""
+
+    def fake_run(command: list[str], **_: object) -> object:
+        nonlocal captured_config
+        output_path = Path(command[command.index("-o") + 1])
+        config_path = Path(command[command.index("-c") + 1])
+        captured_config = config_path.read_text(encoding="utf-8")
+        output_path.write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675">'
+            "<text>AI 配图生成流程</text>"
+            "</svg>",
+            encoding="utf-8",
+        )
+        return object()
+
+    monkeypatch.setattr("app.services.images.providers.subprocess.run", fake_run)
+    service = MermaidDiagramService(
+        settings=Settings(
+            environment="test",
+            asset_provider_mock_mode=False,
+            mermaid_cli_path=str(tmp_path / "mmdc"),
+        )
+    )
+    Path(service.settings.mermaid_cli_path).write_text("#!/bin/sh\n", encoding="utf-8")
+    Path(service.settings.mermaid_cli_path).chmod(0o755)
+    slot = _slot(
+        slot_id="mermaid_safe_svg",
+        visual_type="diagram",
+        provider_preference=["mermaid", "svg"],
+        excerpt="系统会完成规划、素材生成、COS 上传和正文插入。",
+        intent="AI 配图生成流程",
+    )
+    candidates = await service.collect_candidates(slot=slot, context=_context())
+    selected = AssetSelector().select_best(slot=slot, candidates=candidates)
+    payload = await service.generate_payload(slot=slot, selected=selected, context=_context())
+
+    assert '"htmlLabels": false' in captured_config
+    assert '"securityLevel": "strict"' in captured_config
+    assert payload.provider == "mermaid"
+    assert payload.content_type == "image/svg+xml"
+
+
+@pytest.mark.asyncio
+async def test_meme_search_providers_compact_long_paragraph_queries() -> None:
+    captured_queries: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/gifs/search"):
+            captured_queries["giphy"] = request.url.params["q"]
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "id": "gif_1",
+                            "url": "https://giphy.com/gifs/gif-1",
+                            "title": "AI workflow reaction",
+                            "rating": "g",
+                            "username": "tester",
+                            "images": {
+                                "fixed_width_still": {
+                                    "url": "https://media.example.test/gif-1.webp"
+                                }
+                            },
+                        }
+                    ]
+                },
+            )
+        if request.url.path.endswith("/images/search"):
+            captured_queries["bing_meme"] = request.url.params["q"]
+            return httpx.Response(
+                200,
+                json={
+                    "value": [
+                        {
+                            "name": "AI workflow meme",
+                            "contentUrl": "https://images.example.test/meme-1.webp",
+                            "hostPageUrl": "https://example.test/meme-1",
+                            "hostPageDisplayUrl": "example.test/meme-1",
+                            "encodingFormat": "image/webp",
+                            "width": 1200,
+                            "height": 675,
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+    long_query = (
+        "向量化策略同样致命。直接用通用嵌入模型处理垂直领域内容，"
+        "向量空间的语义区分度会大幅下降。最好用领域语料对嵌入模型微调，"
+        "还要避免认为向量检索能搞定一切。关键词匹配和元数据过滤依然重要。"
+    )
+    slot = _slot(
+        slot_id="long_meme_query",
+        visual_type="humor_meme",
+        provider_preference=["giphy", "bing_meme"],
+        excerpt=long_query,
+        intent=long_query,
+        tags=["humor", "meme"],
+    )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        giphy = GiphyMemeService(
+            settings=Settings(
+                environment="test",
+                asset_provider_mock_mode=False,
+                giphy_api_key="test-giphy-key",
+            ),
+            http_client=client,
+        )
+        bing_meme = BingMemeImageService(
+            settings=Settings(
+                environment="test",
+                asset_provider_mock_mode=False,
+                bing_search_api_key="test-bing-key",
+            ),
+            http_client=client,
+        )
+
+        await giphy.collect_candidates(slot=slot, context=_context())
+        await bing_meme.collect_candidates(slot=slot, context=_context())
+
+    assert captured_queries["giphy"].endswith("reaction")
+    assert captured_queries["bing_meme"].endswith("meme reaction image")
+    assert len(captured_queries["giphy"]) <= 40
+    assert len(captured_queries["bing_meme"]) <= 80
 
 
 @pytest.mark.asyncio

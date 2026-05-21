@@ -152,6 +152,22 @@ class MembershipPolicyService:
                 source=active_subscription.source,
             )
 
+        inactive_subscription = await self._latest_vip_subscription(user.id)
+        if inactive_subscription is not None:
+            return MembershipContext(
+                user_id=user.id,
+                role=user.role,
+                tier="free",
+                plan="free",
+                billing_cycle=inactive_subscription.billing_cycle,
+                status=inactive_subscription.status,
+                unlimited_usage=False,
+                allowed_entitlements=set(PLAN_ENTITLEMENTS[PlanCode.free.value]),
+                allowed_providers=self._free_allowed_providers(),
+                current_period_end=inactive_subscription.current_period_end,
+                source=inactive_subscription.source,
+            )
+
         return MembershipContext(
             user_id=user.id,
             role=user.role,
@@ -388,6 +404,18 @@ class MembershipPolicyService:
                 Subscription.user_id == user_id,
                 Subscription.plan.in_(VIP_COMPAT_PLANS),
                 Subscription.status.in_(ACTIVE_SUBSCRIPTION_STATUSES),
+            )
+            .order_by(Subscription.created_at.desc())
+            .limit(1)
+        )
+        return result.scalar_one_or_none()
+
+    async def _latest_vip_subscription(self, user_id: str) -> Subscription | None:
+        result = await self.session.execute(
+            select(Subscription)
+            .where(
+                Subscription.user_id == user_id,
+                Subscription.plan.in_(VIP_COMPAT_PLANS),
             )
             .order_by(Subscription.created_at.desc())
             .limit(1)

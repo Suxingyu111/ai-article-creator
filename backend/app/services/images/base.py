@@ -15,6 +15,7 @@ class ImageServiceContext:
     user_plan: str
     entitlements: set[str]
     quota_snapshot: dict[str, int]
+    unlimited_usage: bool = False
     request_id: str | None = None
 
 

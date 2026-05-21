@@ -227,6 +227,41 @@
   - 验收任务 `run_2d75e61df61546338b64d212509f9d41` 已进入 `completed`，请求体包含 `asset_plan_review=true`，浏览器 console error 为空。
   - 验收截图和摘要保存在 `output/playwright/human-ai-collaboration/`：`01-asset-plan-review.png`、`02-editor-loaded.png`、`03-assistant-suggestion.png`、`04-assistant-applied.png`、`05-asset-revised.png`、`browser-validation-summary.json`。
   - 验收过程中补充修复：前端全局注册 `ElSwitch` 和 `ElCheckbox`，确保新建页配图方案审阅开关和工作台 slot 启用复选框可正常渲染；浏览器脚本改为使用项目约定的 `data-test` 选择器定位 AI 编辑和素材调整按钮。
+- 2026-05-21 真实全来源文章生成浏览器验收补充：
+  - 使用 admin 账号在隔离 SQLite 后端与 Vite 前端中完成真实浏览器验收，前端新建页已勾选 13 个图片来源：Pexels、Unsplash、Pixabay、Openverse、Nano Banana、OpenAI Images、Mermaid、Iconify、本地表情包模板、Imgflip、GIPHY、Bing 表情包和 SVG 概念图。
+  - 第三次复测任务 `run_3dd6b47327d6447688bb48e61b52221e` 已完成，生成文章 `article_eefd607b252642629fdaeeacd4253d64`、版本 `version_d999b6da32174994bc32bf6761946458`，正文生成 2944 字符。
+  - 本次真实模式共落库并插入 11 张图片，provider 分布为 `unsplash=2`、`pixabay=1`、`openverse=1`、`giphy=1`、`local_meme_template=1`、`svg=5`；2 个表情包槽因候选与段落匹配分不足被质量门拦截，未把低相关图片写入正文。
+  - 浏览器编辑器检查确认 11 个 `figure img` 均完成加载，图片 `naturalWidth/naturalHeight` 均大于 0，且图片按 `target_block_id` 插入对应段落之后；例如知识库架构图插入 `arch_p2` 后、笔记双底座图片插入 `tools_p2` 后、GIPHY 表情图插入 `loop_p4` 后、成果看板插入 `results_p1` 后。
+  - 真实来源采集结果：Pexels、Unsplash、Pixabay、Openverse、GIPHY 均能拿到候选；Unsplash、Pixabay、Openverse、GIPHY 均有真实图片落库。Pexels 本次候选被质量门判定不够匹配后回退 SVG，属于质量控制生效。Nano Banana、OpenAI Images、Imgflip、Bing 表情包因本轮运行环境缺少对应 `GEMINI_API_KEY`、`OPENAI_API_KEY`、`IMGFLIP_CREDENTIALS`、`BING_SEARCH_API_KEY` 被策略层跳过；Mermaid 因 `MERMAID_CLI` 不可用回退 SVG。
+  - 修复 GIPHY 真实搜索在较长查询下返回 `414 Query Too Long` 的问题：`GiphyMemeService` 现在使用更短的 provider 专用查询上限，并保留 Bing 表情包较长查询上限；补充回归测试 `test_meme_search_providers_compact_long_paragraph_queries`。
+  - 修复 Iconify 真实搜索对长短语返回 0 候选后直接失败的问题：`IconifyIconService` 现在会把长短语降级为短关键词重试；补充回归测试 `test_iconify_retries_with_compact_keyword_when_phrase_has_no_candidates`，并用真实 Iconify API 探针确认可从同一槽位拿到 `tabler:ai` 等候选。
+  - 已执行浏览器验证截图保存在 `/tmp/aiac-browser-article-generation/screenshots/`，包括 `09-third-editor-after-fixes.png`、`10-third-editor-middle-after-fixes.png`、`11-third-editor-bottom-after-fixes.png`。
+- 2026-05-21 AI SVG 概念图生成修复补充：
+  - 原因分析：`SvgConceptDiagramService` 之前只调用本地 `render_provider_svg` 静态模板，模板仅替换段落标题、意图和摘要，图形结构固定，因此真实模式下多个 SVG 容易高度重复、视觉粗糙且无法真正表达文章段落内容。
+  - 修复：`ArticleCreationRunner` 现在把同一个 `AIClient` 注入 `VisualAssetOrchestrator` 和默认 `ImageServiceRegistry`，`SvgConceptDiagramService` 在非 mock 模式下优先调用 `DEEPSEEK_MODEL_FAST`，要求模型返回 JSON 格式的完整 SVG 代码和 `design_summary`。
+  - 生成提示词会包含段落内容、配图意图、图片标题、替代文本、检索关键词、必须体现内容、必须避免内容、比例和风格要求，避免只根据宽泛标题画通用背景卡。
+  - 视觉与安全边界：提示词明确禁止使用 emoji、Unicode 图标或字符画作为图形元素；AI 返回的 SVG 会抽取 `<svg>...</svg>` 片段，补齐 `xmlns`，剥离 emoji 符号，修复文本节点里的裸 `<` / `&`，再用 XML parser 校验 SVG 根节点，并继续经过 `sanitize_svg` 拦截 `script`、`foreignObject`、事件属性、`javascript:` 等危险内容，再按 `MAX_ASSET_BYTES` 做大小校验；非 SVG、超限或不安全输出会自动降级到本地 SVG fallback。
+  - AI 生成成功的素材 metadata 会写入 `persistence_status=ai_svg_generated`、`generation_mode=ai_svg`、`ai_model` 和 `design_summary`；降级素材仍保留 `persistence_status=concept_svg_generated`，便于浏览器验收和排障区分。
+  - 新增后端回归测试 `test_svg_concept_service_uses_ai_generated_svg_for_article_content`、`test_svg_concept_service_falls_back_when_ai_svg_is_invalid`、`test_svg_concept_service_strips_emoji_symbols_from_ai_svg`、`test_svg_concept_service_repairs_text_xml_entities_from_ai_svg` 和 `test_default_registry_injects_ai_client_into_svg_provider`，覆盖 AI SVG 生成、非法 SVG 降级、emoji 符号剥离、XML 文本实体修复和工作流注入链路。
+  - 最终浏览器验收使用隔离 SQLite 后端、admin 账号、真实 DeepSeek 配置、`ARTICLE_GENERATION_DISPATCH_MODE=local`、`ASSET_PROVIDER_MOCK_MODE=false`、只选择 `SVG 概念图`，任务 `run_b9af0c569c08403f999419503cd86392` 已完成，文章 `article_a29f5378efdd4c7f807b60560091d45a` 共落库 3 张 SVG。
+  - 浏览器编辑器验收确认 3 张正文内联 SVG 的 `naturalWidth/naturalHeight` 均为 `1200/675`，metadata 均为 `persistence_status=ai_svg_generated`、`generation_mode=ai_svg`，且 SVG 文本检查确认没有 `SVG 示意图` 静态模板标识、没有 emoji、没有裸 `<数字`、没有 `script/foreignObject/javascript/on*` 风险内容。
+  - 验收截图保存在 `/tmp/aiac-ai-svg-final/screenshots/`：`02-new-svg-only.png`、`03-workspace-created.png`、`05-after-second-wait.png`、`06-editor-final-full.png`。
+- 2026-05-21 全来源真实生成与 COS 上传复测补充：
+  - 使用 admin 账号、隔离 SQLite + WAL 后端、Vite 前端和真实浏览器完成复测；后端进程临时覆盖 `ASSET_STORAGE_BACKEND=tencent_cos`，前端新建页勾选 13 个图片来源并提交任务 `run_44682fbcc36d4f4e90fd3b2f124c7352`。
+  - 复测文章 `article_9224e0bbc3b94fd59b30fafa23003782` 已完成，所有 11 个最终素材的 `storage_backend` 均为 `tencent_cos`，`storage_url` 均为 COS 公网 URL；浏览器编辑器共检测到 22 个图片节点（正文图片与素材面板重复展示），全部 `complete=true` 且 `naturalWidth/naturalHeight > 0`。
+  - 本次最终落库 provider 分布为 `pexels=1`、`mermaid=1`、`iconify=1`、`unsplash=1`、`pixabay=1`、`openverse=1`、`local_meme_template=1`、`giphy=1`、`svg=3`。Openverse 经语义降级查询成功拿到候选并上传，Mermaid 经安全配置成功渲染 SVG 并上传。
+  - 修复 admin / VIP 无限用量场景下 `ai_image_generation=0` 被误判为额度耗尽的问题：`ImageServiceContext` 新增 `unlimited_usage`，策略层配额判断会跳过无限用量用户。复测中 Nano Banana 已实际进入 provider 调用，不再被策略层跳过。
+  - Nano Banana 当前未产出最终图的原因不是系统配置拦截，而是 Gemini 返回 `429 RESOURCE_EXHAUSTED`，提示 `gemini-2.5-flash-preview-image` 免费层请求和 token 配额为 0；系统已按 fallback 写入 SVG/GIPHY 等最终素材。
+  - 当前环境仍缺少 `OPENAI_API_KEY`、`IMGFLIP_USERNAME` / `IMGFLIP_PASSWORD`、`BING_SEARCH_API_KEY`，因此 OpenAI Images、Imgflip、Bing 表情包仍会被策略层以配置缺失跳过；需要补齐这些配置后再做对应真实 provider 的最终产出验证。
+  - 新增回归测试 `test_image_service_strategy_does_not_exhaust_unlimited_usage`、`test_openverse_retries_with_semantic_fallback_query`、`test_mermaid_cli_uses_safe_svg_config`，并执行 `pytest tests/test_multi_source_image_services.py -q` 与相关 ruff 校验通过。浏览器截图保存在 `/tmp/aiac-all-sources-cos/screenshots/editor-completed.png` 和 `/tmp/aiac-all-sources-cos/screenshots/retest-editor-completed.png`。
+- 2026-05-21 表情包误插入与 SVG 溢出修复补充：
+  - 原因分析：全来源验收时，`ImageServiceStrategy` 之前把“provider_preference 包含 meme provider”直接视为“段落有表情包意图”；`ArticleCreationRunner` 为补齐所有已选来源生成 fallback slot 时，也会把本地表情包、Imgflip、GIPHY、Bing 表情包强制标记为 `humor_meme`，导致严肃知识管理段落被插入本地表情包模板。
+  - 修复策略：meme provider 现在只在 `intent_tags` 或段落/标题/提示词明确包含表情包、meme、reaction、emoji、幽默、吐槽、玩笑、梗图等意图时进入最终决策；全来源测试里若严肃段落只是为了覆盖 provider，会记录 `skipped_providers.reason=meme_intent_missing` 并回退到 `svg` / `mermaid` 等安全 provider。
+  - 修复渲染：本地 SVG fallback 对标题、意图和段落摘要改用多行 `<tspan>` 渲染，避免长中文横向溢出；本地 meme mock 视觉去掉固定笑脸和红色手绘符号，避免在真实文章中形成低质、不相关的占位图。
+  - 浏览器复测使用 admin 账号、隔离 SQLite + WAL 后端、Vite 前端、真实 DeepSeek 和 `ASSET_STORAGE_BACKEND=tencent_cos`，新建全来源任务 `run_ed04bfbe2be64465a023aa300d7443b1`，文章 `article_48c9914f13044f8f9cfe14f05c86e696` 已完成。
+  - 复测最终落库并上传 COS 的 provider 分布为 `pexels=1`、`mermaid=1`、`iconify=1`、`unsplash=1`、`pixabay=1`、`openverse=1`、`svg=7`，共 13 张最终素材，所有素材 `metadata.storage.backend=tencent_cos`。
+  - 原本会命中表情包的四个强制覆盖槽 `asset_slot_10_local_meme_template`、`asset_slot_11_imgflip`、`asset_slot_12_giphy`、`asset_slot_13_bing_meme` 均选择 `svg`，事件里记录对应 provider 的 `meme_intent_missing`，并且四张最终素材均为 `persistence_status=ai_svg_generated`、`generation_mode=ai_svg`。
+  - 浏览器编辑器复核检测到 26 个图片节点（正文图片与素材面板重复展示），所有图片 `naturalWidth/naturalHeight > 0`，正文中不再出现“本地精选表情包”占位标签；复测截图保存在 `/tmp/aiac-meme-quality-fix-wal/screenshots/editor-final-viewport.png`。
 
 ## 已知限制
 

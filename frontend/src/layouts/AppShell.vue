@@ -9,6 +9,7 @@ import {
   SwitchButton,
   Plus,
   Setting,
+  Tickets,
   User,
 } from '@element-plus/icons-vue'
 import { computed } from 'vue'
@@ -27,6 +28,7 @@ const navItems = [
   { label: '创作工作台', path: '/workspace', icon: Grid },
   { label: '文章编辑', path: '/editor', icon: EditPen },
   { label: '会员中心', path: '/billing', icon: CreditCard },
+  { label: '历史订单', path: '/billing/orders', icon: Tickets },
   { label: '管理后台', path: '/admin', icon: DataAnalysis, adminOnly: true },
   { label: '账户设置', path: '/settings', icon: Setting },
 ]
@@ -36,6 +38,7 @@ const visibleNavItems = computed(() => navItems.filter((item) => !item.adminOnly
 const activePath = computed(() => {
   if (route.path.startsWith('/workspace')) return '/workspace'
   if (route.path.startsWith('/editor')) return '/editor'
+  if (route.path.startsWith('/billing/orders')) return '/billing/orders'
   return route.path
 })
 

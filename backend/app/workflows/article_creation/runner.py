@@ -45,6 +45,8 @@ _STRUCTURED_JSON_SYSTEM_PROMPT = (
     "返回字段名、嵌套层级、数组结构和数据类型必须严格符合用户提供的 JSON Schema。"
 )
 
+_MEME_PROVIDERS = {"bing_meme", "giphy", "imgflip", "local_meme_template"}
+
 
 class ArticleCreationRunner:
     def __init__(self, *, session: AsyncSession, settings: Settings) -> None:
@@ -56,6 +58,7 @@ class ArticleCreationRunner:
             session=session,
             settings=settings,
             events=self.events,
+            ai_client=self.ai,
         )
         self.markdown_parser = MarkdownSemanticParser()
         self.article_composer = ArticleComposer()
@@ -909,16 +912,38 @@ def _fallback_visual_slot(
 ) -> VisualSlotPlan:
     query = _search_query_for_block(selected_title=selected_title, block=block)
     provider_preference = [preferred_provider]
-    if preferred_provider in {"bing_meme", "giphy", "imgflip", "local_meme_template"}:
+    meme_provider = preferred_provider in _MEME_PROVIDERS
+    has_meme_intent = _block_has_meme_intent(block=block, selected_title=selected_title)
+    if meme_provider and has_meme_intent:
         provider_preference.append("nano_banana")
-    if "svg" not in provider_preference and preferred_provider not in {
-        "bing_meme",
-        "giphy",
-        "imgflip",
-        "local_meme_template",
-    }:
+    if "svg" not in provider_preference and (not meme_provider or not has_meme_intent):
         provider_preference.append("svg")
-    visual_type, intent_tags = _visual_type_for_provider(preferred_provider)
+    if meme_provider and not has_meme_intent:
+        visual_type, intent_tags = "concept_svg", []
+        visual_intent = f"用清晰信息图表达段落内容：{block.excerpt}"
+        negative_prompt = (
+            "meme, reaction face, joke template, cartoon smiley, unrelated beach, "
+            "generic stock photo, watermark, text logo"
+        )
+        must_avoid = [
+            "beach",
+            "sunset",
+            "unrelated",
+            "meme",
+            "reaction face",
+            "cartoon smiley",
+        ]
+        provider_constraints = {
+            "requested_provider": preferred_provider,
+            "meme_intent_missing": True,
+            "fallback_provider": "svg",
+        }
+    else:
+        visual_type, intent_tags = _visual_type_for_provider(preferred_provider)
+        visual_intent = f"围绕段落内容配图：{block.excerpt}"
+        negative_prompt = "unrelated beach, generic stock photo, watermark, text logo"
+        must_avoid = ["beach", "sunset", "unrelated"]
+        provider_constraints = {}
     return VisualSlotPlan(
         slot_id=slot_id,
         section_id=block.section_id,
@@ -926,22 +951,23 @@ def _fallback_visual_slot(
         paragraph_index=block.paragraph_index or 1,
         anchor_hash=block.anchor_hash,
         paragraph_excerpt=block.excerpt,
-        visual_intent=f"围绕段落内容配图：{block.excerpt}",
+        visual_intent=visual_intent,
         visual_type=visual_type,
         placement_kind="inline",
         insertion_rule="after_paragraph",
         search_queries=[query],
         generation_prompt=f"{block.excerpt}，适合作为中文长文正文配图，横向构图",
-        negative_prompt="unrelated beach, generic stock photo, watermark, text logo",
+        negative_prompt=negative_prompt,
         alt_text=_alt_text_for_block(block),
         caption=_caption_for_block(block),
         provider_preference=provider_preference,
         aspect_ratio="16:9",
         must_include=_must_include_for_block(block),
-        must_avoid=["beach", "sunset", "unrelated"],
+        must_avoid=must_avoid,
         match_threshold=70,
         priority=1,
         intent_tags=intent_tags,
+        provider_constraints=provider_constraints,
     )
 
 
@@ -1044,12 +1070,7 @@ def _normalize_visual_slot(slot: VisualSlotPlan) -> VisualSlotPlan:
             provider_preference.append(normalized)
     if not provider_preference:
         provider_preference.append("svg")
-    if "svg" not in provider_preference and provider_preference[0] not in {
-        "bing_meme",
-        "giphy",
-        "imgflip",
-        "local_meme_template",
-    }:
+    if "svg" not in provider_preference and provider_preference[0] not in _MEME_PROVIDERS:
         provider_preference.append("svg")
     return slot.model_copy(update={"provider_preference": provider_preference})
 
@@ -1074,6 +1095,30 @@ def _visual_type_for_provider(provider: str) -> tuple[str, list[str]]:
         "giphy": ("humor_meme", ["humor", "meme"]),
         "svg": ("concept_svg", []),
     }.get(provider, ("concept_svg", []))
+
+
+def _block_has_meme_intent(*, block: MarkdownSemanticBlock, selected_title: str) -> bool:
+    text = f"{selected_title} {block.section_title} {block.text} {block.excerpt}".lower()
+    keywords = (
+        "表情包",
+        "meme",
+        "reaction",
+        "emoji",
+        "动图",
+        "搞笑",
+        "幽默",
+        "调侃",
+        "吐槽",
+        "玩笑",
+        "梗图",
+        "梗",
+        "无奈表情",
+        "尴尬表情",
+        "崩溃表情",
+        "社交传播",
+        "轻松表达",
+    )
+    return any(keyword in text for keyword in keywords)
 
 
 def _search_query_for_block(*, selected_title: str, block: MarkdownSemanticBlock) -> str:

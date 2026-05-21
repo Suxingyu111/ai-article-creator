@@ -886,6 +886,69 @@ a {
   text-transform: uppercase;
 }
 
+.payment-status-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+  border-left: 3px solid var(--color-teal);
+}
+
+.payment-status-panel > div {
+  display: grid;
+  gap: 4px;
+}
+
+.payment-status-panel strong {
+  font-size: 20px;
+}
+
+.payment-status-panel small {
+  color: var(--color-muted);
+}
+
+.toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.orders-table {
+  width: 100%;
+}
+
+.order-detail-list {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+}
+
+.order-detail-panel {
+  margin-top: 16px;
+}
+
+.order-detail-actions {
+  margin-top: 16px;
+}
+
+.order-detail-list div {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr);
+  gap: 12px;
+}
+
+.order-detail-list dt {
+  color: var(--color-muted);
+}
+
+.order-detail-list dd {
+  margin: 0;
+  word-break: break-word;
+}
+
 .provider-access {
   margin-top: 16px;
 }

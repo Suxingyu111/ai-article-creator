@@ -54,3 +54,24 @@ class SubscriptionStatus(StrEnum):
     expired = "expired"
     refunded = "refunded"
     revoked = "revoked"
+
+
+class PaymentRecordStatus(StrEnum):
+    created = "created"
+    open = "open"
+    paid = "paid"
+    active = "active"
+    past_due = "past_due"
+    failed = "failed"
+    canceled = "canceled"
+    expired = "expired"
+    refunded = "refunded"
+    disputed = "disputed"
+
+
+class PaymentFulfillmentStatus(StrEnum):
+    pending = "pending"
+    fulfilled = "fulfilled"
+    failed = "failed"
+    reverted = "reverted"
+    ignored = "ignored"

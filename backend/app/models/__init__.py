@@ -11,6 +11,7 @@ from app.models.base import Base
 from app.models.billing import (
     MembershipGrant,
     MembershipUsageEvent,
+    PaymentRecord,
     QuotaBalance,
     QuotaTransaction,
     Subscription,
@@ -35,6 +36,7 @@ __all__ = [
     "EmailVerificationToken",
     "MembershipGrant",
     "MembershipUsageEvent",
+    "PaymentRecord",
     "PasswordResetToken",
     "QuotaBalance",
     "QuotaTransaction",

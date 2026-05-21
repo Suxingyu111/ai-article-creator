@@ -139,8 +139,14 @@
 
 成功响应：
 
-- 已登录：返回当前用户、订阅、权益、配额摘要。
+- 已登录：返回当前用户、订阅、权益、配额摘要和可继续用于写请求的 `csrf_token`。
 - 未登录：返回 `{ "authenticated": false }`。
+
+特殊行为：
+
+- 如果请求携带的 CSRF cookie 与当前 session 的 CSRF hash 匹配，响应中的 `csrf_token` 会复用该 cookie 值，便于刷新页面后继续创建文章、发起支付等写请求。
+- 如果 CSRF cookie 缺失或与当前 session 不匹配，后端会轮换新的 CSRF token，更新当前 session 的 CSRF hash，并重新设置 `aiac_csrf` cookie。
+- 该接口不会创建新的登录 session；session cookie 缺失、撤销或过期时仍返回未登录响应。
 
 ## 当前用户接口
 

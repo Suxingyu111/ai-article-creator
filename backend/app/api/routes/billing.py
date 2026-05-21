@@ -12,10 +12,14 @@ from app.api.deps import (
 from app.core.config import Settings
 from app.models.users import User
 from app.schemas.billing import (
+    BillingPlanListResponse,
     CheckoutSessionRequest,
     CheckoutSessionResponse,
+    CheckoutSessionStatusResponse,
     CustomerPortalSessionResponse,
     MembershipSnapshot,
+    PaymentRecordListResponse,
+    PaymentRecordRead,
     StripeWebhookResponse,
 )
 from app.services.billing import BillingService
@@ -46,6 +50,14 @@ async def get_membership(
     return await service.snapshot(user=user)
 
 
+@router.get("/plans", response_model=BillingPlanListResponse)
+async def list_billing_plans(
+    _user: User = Depends(require_active_user),
+    service: BillingService = Depends(get_billing_service),
+) -> BillingPlanListResponse:
+    return await service.list_plans()
+
+
 @router.post(
     "/checkout-sessions",
     response_model=CheckoutSessionResponse,
@@ -57,6 +69,42 @@ async def create_checkout_session(
     service: BillingService = Depends(get_billing_service),
 ) -> CheckoutSessionResponse:
     return await service.create_checkout_session(current_user=current_user, payload=payload)
+
+
+@router.get(
+    "/checkout-sessions/{session_id}/status",
+    response_model=CheckoutSessionStatusResponse,
+)
+async def get_checkout_session_status(
+    session_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+    service: BillingService = Depends(get_billing_service),
+) -> CheckoutSessionStatusResponse:
+    return await service.get_checkout_session_status(
+        current_user=current_user,
+        session_id=session_id,
+    )
+
+
+@router.get("/payment-records", response_model=PaymentRecordListResponse)
+async def list_payment_records(
+    limit: int = 20,
+    current_user: CurrentUser = Depends(get_current_user),
+    service: BillingService = Depends(get_billing_service),
+) -> PaymentRecordListResponse:
+    return await service.list_payment_records(current_user=current_user, limit=limit)
+
+
+@router.get("/payment-records/{payment_record_id}", response_model=PaymentRecordRead)
+async def get_payment_record(
+    payment_record_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+    service: BillingService = Depends(get_billing_service),
+) -> PaymentRecordRead:
+    return await service.get_payment_record(
+        current_user=current_user,
+        payment_record_id=payment_record_id,
+    )
 
 
 @router.post(

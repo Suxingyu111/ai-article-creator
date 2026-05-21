@@ -11,6 +11,18 @@ export type SubscriptionStatus =
   | 'revoked'
 export type BillingCycle = 'monthly' | 'yearly' | 'lifetime'
 export type MembershipTier = 'free' | 'vip' | 'admin'
+export type PaymentRecordStatus =
+  | 'created'
+  | 'open'
+  | 'paid'
+  | 'active'
+  | 'past_due'
+  | 'failed'
+  | 'canceled'
+  | 'expired'
+  | 'refunded'
+  | 'disputed'
+export type PaymentFulfillmentStatus = 'pending' | 'fulfilled' | 'failed' | 'reverted' | 'ignored'
 
 export interface UserSummary {
   id: string
@@ -69,6 +81,57 @@ export interface MembershipSnapshot {
   entitlements: string[]
   allowed_providers: string[]
   quotas: Record<string, MembershipQuotaSnapshot>
+}
+
+export interface BillingPlan {
+  plan: 'vip'
+  billing_cycle: BillingCycle
+  name: string
+  amount: number
+  currency: string
+  mode: 'subscription' | 'payment'
+  features: string[]
+}
+
+export interface CheckoutSessionResponse {
+  checkout_url: string
+  session_id: string
+  payment_record_id?: string | null
+  order_no?: string | null
+}
+
+export interface CheckoutSessionStatus {
+  session_id: string
+  payment_record_id: string
+  order_no: string
+  status: PaymentRecordStatus
+  fulfillment_status: PaymentFulfillmentStatus
+  membership?: MembershipSnapshot | null
+}
+
+export interface PaymentRecordRead {
+  id: string
+  order_no: string
+  plan: 'vip'
+  billing_cycle: BillingCycle
+  mode: 'subscription' | 'payment'
+  status: PaymentRecordStatus
+  fulfillment_status: PaymentFulfillmentStatus
+  amount_total?: number | null
+  currency?: string | null
+  period_start?: string | null
+  period_end?: string | null
+  paid_at?: string | null
+  hosted_invoice_url?: string | null
+  invoice_pdf?: string | null
+  stripe_checkout_session_id?: string | null
+  stripe_subscription_id?: string | null
+  stripe_invoice_id?: string | null
+  stripe_payment_intent_id?: string | null
+  failure_code?: string | null
+  failure_message?: string | null
+  created_at: string
+  updated_at: string
 }
 
 export interface RegisterRequest {

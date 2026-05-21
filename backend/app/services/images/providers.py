@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import mimetypes
 import re
 import struct
@@ -11,6 +12,7 @@ import zlib
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
+from xml.etree import ElementTree
 
 import httpx
 
@@ -25,6 +27,9 @@ from app.services.images.rendering import render_provider_svg
 from app.services.images.safety import ensure_public_http_url, escape_svg_text, sanitize_svg
 
 _SUPPORTED_DOWNLOAD_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
+_GIPHY_SEARCH_QUERY_MAX_CHARS = 40
+_MEME_SEARCH_QUERY_MAX_CHARS = 80
+_SVG_EMOJI_PATTERN = re.compile(r"[\U0001f300-\U0001faff\u2600-\u27bf]\ufe0f?")
 
 
 class BaseImageService:
@@ -37,9 +42,11 @@ class BaseImageService:
         *,
         settings: Settings,
         http_client: httpx.AsyncClient | None = None,
+        ai_client: Any | None = None,
     ) -> None:
         self.settings = settings
         self.http_client = http_client
+        self.ai_client = ai_client
 
     async def is_available(self, context: ImageServiceContext) -> ServiceAvailability:
         if self.required_entitlement and self.required_entitlement not in context.entitlements:
@@ -646,7 +653,7 @@ class OpenverseImageSearchService(BaseImageService):
             timeout=self.settings.asset_download_timeout_seconds,
         ) as client:
             candidates: list[AssetCandidate] = []
-            for query in _queries(slot):
+            for query in _openverse_queries(slot):
                 response = await client.get(
                     f"{self.settings.openverse_api_base_url.rstrip('/')}/v1/images/",
                     params={
@@ -1017,7 +1024,12 @@ class MermaidDiagramService(BaseImageService):
         with tempfile.TemporaryDirectory() as temp_dir:
             input_path = Path(temp_dir) / "diagram.mmd"
             output_path = Path(temp_dir) / f"diagram.{output_format}"
+            config_path = Path(temp_dir) / "mermaid-config.json"
             input_path.write_text(source, encoding="utf-8")
+            config_path.write_text(
+                json.dumps(_mermaid_cli_config(), ensure_ascii=False),
+                encoding="utf-8",
+            )
             subprocess.run(
                 [
                     self.settings.mermaid_cli_path,
@@ -1025,6 +1037,8 @@ class MermaidDiagramService(BaseImageService):
                     str(input_path),
                     "-o",
                     str(output_path),
+                    "-c",
+                    str(config_path),
                     "-t",
                     render_options["theme"],
                     "-b",
@@ -1091,17 +1105,24 @@ class IconifyIconService(BaseImageService):
                     }
                 )
             ]
+        payload: dict[str, Any] = {}
+        icons: list[Any] | None = None
+        selected_query: str | None = None
         async with _client_or_existing(
             self.http_client,
             timeout=self.settings.asset_download_timeout_seconds,
         ) as client:
-            response = await client.get(
-                f"{self.settings.iconify_api_base_url.rstrip('/')}/search",
-                params={"query": slot.search_queries[0], "limit": 32},
-            )
-            response.raise_for_status()
-            payload = response.json()
-        icons = payload.get("icons") if isinstance(payload, dict) else None
+            for query in _iconify_queries(slot):
+                response = await client.get(
+                    f"{self.settings.iconify_api_base_url.rstrip('/')}/search",
+                    params={"query": query, "limit": 32},
+                )
+                response.raise_for_status()
+                payload = response.json()
+                icons = payload.get("icons") if isinstance(payload, dict) else None
+                if isinstance(icons, list) and icons:
+                    selected_query = query
+                    break
         if not isinstance(icons, list) or not icons:
             raise ValueError("iconify_no_candidates")
         collections = payload.get("collections") if isinstance(payload, dict) else {}
@@ -1135,7 +1156,7 @@ class IconifyIconService(BaseImageService):
                         ),
                         "license_title": _string_or_none(license_info.get("title")),
                         "license_spdx": _string_or_none(license_info.get("spdx")),
-                        "query": slot.search_queries[0],
+                        "query": selected_query or slot.search_queries[0],
                         "candidate_count": len(icons),
                     },
                 )
@@ -1478,7 +1499,11 @@ class GiphyMemeService(BaseImageService):
                     }
                 )
             ]
-        query = f"{slot.search_queries[0]} reaction"
+        query = _compact_meme_query(
+            slot=slot,
+            suffix="reaction",
+            max_chars=_GIPHY_SEARCH_QUERY_MAX_CHARS,
+        )
         async with _client_or_existing(
             self.http_client,
             timeout=self.settings.asset_download_timeout_seconds,
@@ -1610,12 +1635,12 @@ class BingMemeImageService(BaseImageService):
                         "raw_metadata": {
                             **candidate.raw_metadata,
                             "safe_search": "Strict",
-                            "meme_query": f"{slot.search_queries[0]} meme",
+                            "meme_query": _compact_meme_query(slot=slot, suffix="meme"),
                         },
                     }
                 )
             ]
-        query = f"{slot.search_queries[0]} meme reaction image"
+        query = _compact_meme_query(slot=slot, suffix="meme reaction image")
         async with _client_or_existing(
             self.http_client,
             timeout=self.settings.asset_download_timeout_seconds,
@@ -1744,6 +1769,10 @@ class SvgConceptDiagramService(BaseImageService):
         selected: SelectedAssetCandidate,
         context: ImageServiceContext,
     ) -> GeneratedAssetPayload:
+        if self.ai_client is not None and not self.settings.asset_provider_mock_mode:
+            payload = await self._generate_ai_svg_payload(slot=slot, selected=selected)
+            if payload is not None:
+                return payload
         return self._svg_payload(
             slot=slot,
             selected=selected,
@@ -1752,6 +1781,70 @@ class SvgConceptDiagramService(BaseImageService):
             metadata={
                 "diagram_kind": slot.provider_constraints.get("diagram_kind", "concept"),
                 "persistence_status": "concept_svg_generated",
+            },
+        )
+
+    async def _generate_ai_svg_payload(
+        self,
+        *,
+        slot: VisualSlotPlan,
+        selected: SelectedAssetCandidate,
+    ) -> GeneratedAssetPayload | None:
+        try:
+            result = await self.ai_client.complete_json(
+                model=self.settings.deepseek_model_fast,
+                messages=_ai_svg_messages(slot),
+                fallback={"svg": "", "design_summary": ""},
+                temperature=0.45,
+            )
+        except Exception:
+            return None
+
+        if not isinstance(result, dict):
+            return None
+        svg = _extract_svg_code(result.get("svg"))
+        if svg is None:
+            return None
+        svg = _repair_svg_xml_text(svg)
+        svg = _strip_svg_emoji_symbols(svg)
+        if not _is_valid_svg_xml(svg):
+            return None
+        try:
+            content = sanitize_svg(svg).encode("utf-8")
+            _ensure_size(content, self.settings.max_asset_bytes)
+        except ValueError:
+            return None
+
+        return GeneratedAssetPayload(
+            provider=self.provider,
+            asset_type=self.asset_type,
+            content=content,
+            content_type="image/svg+xml",
+            extension=".svg",
+            source_url=selected.candidate.source_url,
+            author_name=selected.candidate.author_name,
+            author_url=selected.candidate.author_url,
+            metadata={
+                **selected.candidate.raw_metadata,
+                "slot_id": slot.slot_id,
+                "section_id": slot.section_id,
+                "target_block_id": slot.target_block_id,
+                "paragraph_index": slot.paragraph_index,
+                "anchor_hash": slot.anchor_hash,
+                "placement_kind": slot.placement_kind,
+                "insertion_rule": slot.insertion_rule,
+                "visual_intent": slot.visual_intent,
+                "search_queries": slot.search_queries,
+                "selected_candidate_id": selected.candidate.candidate_id,
+                "match_score": selected.assessment.final_score,
+                "selected_reason": selected.assessment.selected_reason,
+                "alt_text": slot.alt_text,
+                "caption": slot.caption,
+                "diagram_kind": slot.provider_constraints.get("diagram_kind", "concept"),
+                "persistence_status": "ai_svg_generated",
+                "generation_mode": "ai_svg",
+                "ai_model": self.settings.deepseek_model_fast,
+                "design_summary": _string_or_none(result.get("design_summary")),
             },
         )
 
@@ -1968,6 +2061,13 @@ def _mermaid_render_options(*, slot: VisualSlotPlan, settings: Settings) -> dict
     }
 
 
+def _mermaid_cli_config() -> dict[str, Any]:
+    return {
+        "htmlLabels": False,
+        "securityLevel": "strict",
+    }
+
+
 def _mermaid_content_type(output_format: str) -> str:
     return {
         "svg": "image/svg+xml",
@@ -2066,6 +2166,119 @@ def _svg_inner(svg: str) -> str:
     return match.group("body").strip()
 
 
+def _compact_meme_query(
+    *,
+    slot: VisualSlotPlan,
+    suffix: str,
+    max_chars: int = _MEME_SEARCH_QUERY_MAX_CHARS,
+) -> str:
+    base_queries = _queries(slot)
+    base = base_queries[0] if base_queries else slot.visual_intent
+    tokens = [
+        token.strip()
+        for token in re.split(r"[\s,，。；;:：、（）()\[\]【】\"'“”‘’]+", base)
+        if token.strip()
+    ]
+    compact = " ".join(dict.fromkeys(tokens)) or base.strip() or slot.visual_intent.strip()
+    suffix = suffix.strip()
+    max_base_length = max(10, max_chars - len(suffix) - 1)
+    if len(compact) > max_base_length:
+        compact = compact[:max_base_length].rstrip()
+    return f"{compact} {suffix}".strip()
+
+
+def _iconify_queries(slot: VisualSlotPlan) -> list[str]:
+    values = _queries(slot)
+    for source in [*values, slot.visual_intent, slot.alt_text]:
+        for token in re.split(r"[\s,，。；;:：、（）()\[\]【】\"'“”‘’]+", source):
+            token = token.strip().lower()
+            if len(token) >= 3 and re.search(r"[a-z]", token):
+                values.append(token)
+    return list(dict.fromkeys(values))[:8]
+
+
+def _ai_svg_messages(slot: VisualSlotPlan) -> list[dict[str, str]]:
+    keywords = "、".join(slot.must_include[:8]) if slot.must_include else "无"
+    avoid = "、".join(slot.must_avoid[:8]) if slot.must_avoid else "水印、商标、无关装饰"
+    queries = "；".join(_queries(slot))
+    system = (
+        "你是资深中文信息图设计师和 SVG 工程师。"
+        "你只返回 JSON 对象，字段必须包含 svg 和 design_summary。"
+        "svg 字段必须是完整、可独立渲染的 SVG 代码，不能使用 Markdown。"
+    )
+    user = (
+        "请为文章段落生成一张和内容强相关的原创 SVG 信息图。\n"
+        "硬性要求：\n"
+        "- SVG 尺寸为 1200x675，包含 xmlns、width、height、viewBox、role 和 aria-label。\n"
+        "- 只能使用 SVG 基础元素，例如 rect、circle、path、line、polyline、text、g。\n"
+        "- 禁止 script、foreignObject、iframe、object、embed、on* 事件、"
+        "外链图片、外部字体和 javascript:。\n"
+        "- 不要使用 emoji、Unicode 图标或字符画当作图形元素，图形元素必须由 SVG 基础形状绘制。\n"
+        "- 画面必须围绕文章段落中的主体、动作和关系设计，不要生成通用背景卡片。\n"
+        "- 使用 3 到 6 个简短中文标签，标签必须来自或贴近段落内容。\n"
+        "- 标题、图形结构和视觉层次要对应配图意图，避免重复模板。\n"
+        "- 文本要放在安全区域内，不要溢出画布。\n\n"
+        f"段落内容：{slot.paragraph_excerpt}\n"
+        f"配图意图：{slot.visual_intent}\n"
+        f"图片标题：{slot.caption}\n"
+        f"替代文本：{slot.alt_text}\n"
+        f"检索关键词：{queries}\n"
+        f"必须体现：{keywords}\n"
+        f"必须避免：{avoid}\n"
+        f"期望风格：{slot.style_preset or '清晰、现代、适合中文长文'}\n"
+        f"画面比例：{slot.aspect_ratio}\n"
+        "返回 JSON 示例："
+        "{\"svg\":\"<svg ...></svg>\",\"design_summary\":\"一句话说明设计如何贴合段落\"}"
+    )
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": user},
+    ]
+
+
+def _extract_svg_code(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    fence = re.fullmatch(r"```(?:svg|xml)?\s*(?P<body>.*?)\s*```", text, re.DOTALL)
+    if fence is not None:
+        text = fence.group("body").strip()
+    match = re.search(r"<svg\b.*?</svg>", text, re.IGNORECASE | re.DOTALL)
+    if match is None:
+        return None
+    svg = match.group(0).strip()
+    if not re.search(r"<svg\b[^>]*\bxmlns=", svg, re.IGNORECASE):
+        svg = re.sub(r"<svg\b", '<svg xmlns="http://www.w3.org/2000/svg"', svg, count=1)
+    return svg
+
+
+def _strip_svg_emoji_symbols(svg: str) -> str:
+    return _SVG_EMOJI_PATTERN.sub("", svg)
+
+
+def _repair_svg_xml_text(svg: str) -> str:
+    repaired = re.sub(
+        r"<(?!(?:/?[A-Za-z][A-Za-z0-9:._-]*(?:\s|/?>)|!--|!\[CDATA\[|\?xml))",
+        "&lt;",
+        svg,
+    )
+    return re.sub(
+        r"&(?!amp;|lt;|gt;|quot;|apos;|#[0-9]+;|#x[0-9A-Fa-f]+;)",
+        "&amp;",
+        repaired,
+    )
+
+
+def _is_valid_svg_xml(svg: str) -> bool:
+    try:
+        root = ElementTree.fromstring(svg)
+    except ElementTree.ParseError:
+        return False
+    return root.tag == "svg" or root.tag.endswith("}svg")
+
+
 def _queries(slot: VisualSlotPlan) -> list[str]:
     values: list[str] = []
     for value in slot.search_queries + slot.must_include:
@@ -2073,6 +2286,41 @@ def _queries(slot: VisualSlotPlan) -> list[str]:
         if normalized and normalized.lower() not in {item.lower() for item in values}:
             values.append(normalized)
     return values[:5] or [slot.visual_intent]
+
+
+def _openverse_queries(slot: VisualSlotPlan) -> list[str]:
+    return _dedupe_query_values([*_queries(slot), *_semantic_openverse_fallback_queries(slot)])[:8]
+
+
+def _semantic_openverse_fallback_queries(slot: VisualSlotPlan) -> list[str]:
+    text = " ".join(
+        [
+            slot.visual_intent,
+            slot.paragraph_excerpt or "",
+            " ".join(slot.search_queries),
+            " ".join(slot.must_include),
+        ]
+    ).lower()
+    queries: list[str] = []
+    if "knowledge" in text or "知识" in text:
+        queries.extend(["knowledge management", "team knowledge base"])
+    if "workflow" in text or "流程" in text or "复盘" in text or "行动" in text:
+        queries.extend(["workflow", "office collaboration", "productivity workspace"])
+    if "dashboard" in text or "仪表盘" in text or "数据" in text:
+        queries.extend(["analytics dashboard", "data dashboard"])
+    return queries
+
+
+def _dedupe_query_values(values: list[str]) -> list[str]:
+    result: list[str] = []
+    seen: set[str] = set()
+    for value in values:
+        normalized = " ".join(value.split()).strip()
+        key = normalized.lower()
+        if normalized and key not in seen:
+            result.append(normalized)
+            seen.add(key)
+    return result
 
 
 def _orientation_for_slot(slot: VisualSlotPlan) -> str:

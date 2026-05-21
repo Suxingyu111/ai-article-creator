@@ -13,7 +13,7 @@ from app.api.deps import (
     require_csrf,
 )
 from app.core.config import Settings
-from app.core.security import hash_token
+from app.core.security import generate_secret_token, hash_token
 from app.models.auth import AuthSession
 from app.models.base import utc_now
 from app.models.users import User
@@ -29,7 +29,7 @@ from app.schemas.auth import (
     UpdateMeRequest,
     UserSummary,
 )
-from app.services.auth import AuthService, serialize_user
+from app.services.auth import AuthService, csrf_matches, serialize_user
 
 router = APIRouter()
 
@@ -115,13 +115,25 @@ async def optional_user_and_session(
 
 @router.get("/session", response_model=AuthSessionResponse)
 async def session_status(
+    request: Request,
+    response: Response,
     service: AuthService = Depends(get_auth_service),
+    settings: Settings = Depends(get_settings_dependency),
     user_and_session: tuple[User, AuthSession] | None = Depends(optional_user_and_session),
 ) -> AuthSessionResponse:
     if user_and_session is None:
         return AuthSessionResponse(authenticated=False)
     user, auth_session = user_and_session
-    return await service.session_payload(user=user, csrf_token=None if auth_session is None else "")
+    csrf_token = request.cookies.get(settings.csrf_cookie_name)
+    if not csrf_matches(
+        provided_token=csrf_token,
+        session_csrf_hash=auth_session.csrf_token_hash,
+    ):
+        csrf_token = generate_secret_token()
+        auth_session.csrf_token_hash = hash_token(csrf_token)
+        await service.session.commit()
+        set_csrf_cookie(response, settings, csrf_token)
+    return await service.session_payload(user=user, csrf_token=csrf_token)
 
 
 @router.post("/forgot-password", response_model=GenericMessage)
@@ -219,6 +231,14 @@ def set_auth_cookies(
         samesite="lax",
         path="/",
     )
+    set_csrf_cookie(response, settings, csrf_token)
+
+
+def set_csrf_cookie(
+    response: Response,
+    settings: Settings,
+    csrf_token: str,
+) -> None:
     response.set_cookie(
         key=settings.csrf_cookie_name,
         value=csrf_token,

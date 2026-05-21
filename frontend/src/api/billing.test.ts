@@ -3,6 +3,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   createCheckoutSession,
   createCustomerPortalSession,
+  getCheckoutSessionStatus,
+  listBillingPlans,
+  listPaymentRecords,
   loadMembership,
 } from './billing'
 
@@ -74,6 +77,87 @@ describe('billing API client', () => {
       2,
       expect.stringContaining('/api/billing/customer-portal-sessions'),
       expect.objectContaining({ method: 'POST' }),
+    )
+  })
+
+  it('loads plans, checkout status, and payment records', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            plans: [
+              {
+                plan: 'vip',
+                billing_cycle: 'monthly',
+                name: 'VIP 月度',
+                amount: 1900,
+                currency: 'usd',
+                mode: 'subscription',
+                features: ['不限文章生成'],
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            session_id: 'cs_1',
+            payment_record_id: 'pay_1',
+            order_no: 'AIAC1',
+            status: 'active',
+            fulfillment_status: 'fulfilled',
+            membership: null,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: 'pay_1',
+                order_no: 'AIAC1',
+                plan: 'vip',
+                billing_cycle: 'monthly',
+                mode: 'subscription',
+                status: 'active',
+                fulfillment_status: 'fulfilled',
+                amount_total: 1900,
+                currency: 'usd',
+              },
+            ],
+            next_cursor: null,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const plans = await listBillingPlans()
+    const status = await getCheckoutSessionStatus('cs_1')
+    const records = await listPaymentRecords()
+
+    expect(plans.plans[0].billing_cycle).toBe('monthly')
+    expect(status.fulfillment_status).toBe('fulfilled')
+    expect(records.items[0].order_no).toBe('AIAC1')
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      expect.stringContaining('/api/billing/plans'),
+      expect.objectContaining({ credentials: 'include' }),
+    )
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      expect.stringContaining('/api/billing/checkout-sessions/cs_1/status'),
+      expect.objectContaining({ credentials: 'include' }),
+    )
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      expect.stringContaining('/api/billing/payment-records'),
+      expect.objectContaining({ credentials: 'include' }),
     )
   })
 })

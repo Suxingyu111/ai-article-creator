@@ -205,6 +205,15 @@ class Settings(BaseSettings):
         default=None,
         validation_alias="STRIPE_CUSTOMER_PORTAL_RETURN_URL",
     )
+    billing_order_no_prefix: str = Field(default="AIAC", validation_alias="BILLING_ORDER_NO_PREFIX")
+    billing_checkout_reuse_minutes: int = Field(
+        default=30,
+        validation_alias="BILLING_CHECKOUT_REUSE_MINUTES",
+    )
+    billing_success_poll_max_seconds: int = Field(
+        default=30,
+        validation_alias="BILLING_SUCCESS_POLL_MAX_SECONDS",
+    )
     free_article_generation_limit: int = Field(
         default=5,
         validation_alias="FREE_ARTICLE_GENERATION_LIMIT",

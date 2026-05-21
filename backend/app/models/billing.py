@@ -15,7 +15,12 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.identifiers import new_prefixed_id
 from app.models.base import Base, TimestampMixin, utc_now
-from app.models.enums import PlanCode, SubscriptionStatus
+from app.models.enums import (
+    PaymentFulfillmentStatus,
+    PaymentRecordStatus,
+    PlanCode,
+    SubscriptionStatus,
+)
 
 
 class Subscription(TimestampMixin, Base):
@@ -119,6 +124,9 @@ class QuotaTransaction(Base):
 
 class MembershipGrant(Base):
     __tablename__ = "membership_grants"
+    __table_args__ = (
+        UniqueConstraint("source", "source_id", name="uq_membership_grants_source_source_id"),
+    )
 
     id: Mapped[str] = mapped_column(
         String(40),
@@ -167,3 +175,73 @@ class MembershipUsageEvent(Base):
         default=utc_now,
         nullable=False,
     )
+
+
+class PaymentRecord(TimestampMixin, Base):
+    __tablename__ = "payment_records"
+    __table_args__ = (
+        UniqueConstraint("order_no", name="uq_payment_records_order_no"),
+        UniqueConstraint(
+            "stripe_checkout_session_id",
+            name="uq_payment_records_stripe_checkout_session_id",
+        ),
+        UniqueConstraint("stripe_invoice_id", name="uq_payment_records_stripe_invoice_id"),
+        UniqueConstraint(
+            "stripe_payment_intent_id",
+            name="uq_payment_records_stripe_payment_intent_id",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(
+        String(40),
+        primary_key=True,
+        default=lambda: new_prefixed_id("pay"),
+    )
+    order_no: Mapped[str] = mapped_column(String(64), nullable=False)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
+    subscription_id: Mapped[str | None] = mapped_column(ForeignKey("subscriptions.id"), index=True)
+    membership_grant_id: Mapped[str | None] = mapped_column(
+        ForeignKey("membership_grants.id"),
+        index=True,
+    )
+    plan: Mapped[str] = mapped_column(String(32), default=PlanCode.vip.value, nullable=False)
+    billing_cycle: Mapped[str] = mapped_column(String(32), nullable=False)
+    mode: Mapped[str] = mapped_column(String(32), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(32),
+        default=PaymentRecordStatus.created.value,
+        index=True,
+        nullable=False,
+    )
+    fulfillment_status: Mapped[str] = mapped_column(
+        String(32),
+        default=PaymentFulfillmentStatus.pending.value,
+        index=True,
+        nullable=False,
+    )
+    stripe_customer_id: Mapped[str | None] = mapped_column(String(255), index=True)
+    stripe_checkout_session_id: Mapped[str | None] = mapped_column(String(255))
+    stripe_subscription_id: Mapped[str | None] = mapped_column(String(255), index=True)
+    stripe_invoice_id: Mapped[str | None] = mapped_column(String(255))
+    stripe_payment_intent_id: Mapped[str | None] = mapped_column(String(255))
+    stripe_charge_id: Mapped[str | None] = mapped_column(String(255), index=True)
+    stripe_price_id: Mapped[str | None] = mapped_column(String(255))
+    stripe_product_id: Mapped[str | None] = mapped_column(String(255))
+    amount_subtotal: Mapped[int | None] = mapped_column(Integer)
+    amount_discount: Mapped[int | None] = mapped_column(Integer)
+    amount_tax: Mapped[int | None] = mapped_column(Integer)
+    amount_total: Mapped[int | None] = mapped_column(Integer)
+    currency: Mapped[str | None] = mapped_column(String(10))
+    period_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    period_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    checkout_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    canceled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    refunded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    hosted_invoice_url: Mapped[str | None] = mapped_column(String(1000))
+    invoice_pdf: Mapped[str | None] = mapped_column(String(1000))
+    latest_stripe_event_id: Mapped[str | None] = mapped_column(String(255))
+    failure_code: Mapped[str | None] = mapped_column(String(120))
+    failure_message: Mapped[str | None] = mapped_column(String(1000))
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)

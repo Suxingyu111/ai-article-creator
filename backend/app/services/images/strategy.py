@@ -51,25 +51,43 @@ class ImageServiceStrategy:
             chain = _dedupe(default_chain)
         else:
             chain = _dedupe([*preferred, *default_chain])
-        if slot.visual_type == "humor_meme" and not _has_meme_intent(
-            slot=slot,
-            preferred=preferred,
-        ):
+        skipped: list[dict] = []
+        has_meme_intent = _has_meme_intent(slot=slot)
+        if not has_meme_intent:
+            removed_meme_providers = [
+                provider
+                for provider in chain
+                if provider in _MEME_PROVIDERS
+            ]
             chain = [
                 provider
                 for provider in chain
                 if provider not in _MEME_PROVIDERS
             ]
+            skipped.extend(
+                {"provider": provider, "reason": "meme_intent_missing"}
+                for provider in removed_meme_providers
+            )
+            if slot.visual_type == "humor_meme":
+                chain = _dedupe(["svg", *chain])
         if slot.risk_level == "high":
+            removed_meme_providers = [
+                provider
+                for provider in chain
+                if provider in _MEME_PROVIDERS
+            ]
             chain = [
                 provider
                 for provider in chain
                 if provider not in _MEME_PROVIDERS
             ]
+            skipped.extend(
+                {"provider": provider, "reason": "high_risk_meme_blocked"}
+                for provider in removed_meme_providers
+            )
         if "svg" not in chain and slot.visual_type != "humor_meme":
             chain.append("svg")
 
-        skipped: list[dict] = []
         available_chain: list[str] = []
         for provider in chain:
             if not self.registry.has(provider):
@@ -137,13 +155,14 @@ def _availability_for_provider(
         return "entitlement_missing"
     if provider == "pexels" and not settings.pexels_api_key:
         return "PEXELS_API_KEY_missing"
-    if provider == "pexels" and context.quota_snapshot.get("stock_search", 1) <= 0:
+    if provider == "pexels" and _quota_exhausted(context, "stock_search"):
         return "stock_search_quota_exhausted"
     if provider == "unsplash" and not settings.unsplash_access_key:
         return "UNSPLASH_ACCESS_KEY_missing"
-    if provider in {"unsplash", "pixabay", "openverse"} and context.quota_snapshot.get(
-        "stock_search", 1
-    ) <= 0:
+    if provider in {"unsplash", "pixabay", "openverse"} and _quota_exhausted(
+        context,
+        "stock_search",
+    ):
         return "stock_search_quota_exhausted"
     if provider == "pixabay" and not settings.pixabay_api_key:
         return "PIXABAY_API_KEY_missing"
@@ -151,11 +170,11 @@ def _availability_for_provider(
         return "GEMINI_API_KEY_missing"
     if provider == "nano_banana" and "ai_image_generation" not in context.entitlements:
         return "ai_image_generation_entitlement_missing"
-    if provider == "nano_banana" and context.quota_snapshot.get("ai_image_generation", 1) <= 0:
+    if provider == "nano_banana" and _quota_exhausted(context, "ai_image_generation"):
         return "ai_image_generation_quota_exhausted"
     if provider == "openai_image" and not settings.openai_api_key:
         return "OPENAI_API_KEY_missing"
-    if provider == "openai_image" and context.quota_snapshot.get("ai_image_generation", 1) <= 0:
+    if provider == "openai_image" and _quota_exhausted(context, "ai_image_generation"):
         return "ai_image_generation_quota_exhausted"
     if provider == "mermaid" and not _command_available(settings.mermaid_cli_path):
         return "MERMAID_CLI_unavailable"
@@ -166,9 +185,15 @@ def _availability_for_provider(
     if provider == "imgflip" and (not settings.imgflip_username or not settings.imgflip_password):
         return "IMGFLIP_CREDENTIALS_missing"
     meme_providers = {"bing_meme", "giphy", "imgflip", "local_meme_template"}
-    if provider in meme_providers and context.quota_snapshot.get("meme_search", 1) <= 0:
+    if provider in meme_providers and _quota_exhausted(context, "meme_search"):
         return "meme_search_quota_exhausted"
     return None
+
+
+def _quota_exhausted(context: ImageServiceContext, quota_type: str) -> bool:
+    if context.unlimited_usage:
+        return False
+    return context.quota_snapshot.get(quota_type, 1) <= 0
 
 
 def _command_available(command: str) -> bool:
@@ -214,11 +239,47 @@ def _dedupe(values: list[str]) -> list[str]:
     return result
 
 
-def _has_meme_intent(*, slot: VisualSlotPlan, preferred: list[str]) -> bool:
+def _has_meme_intent(*, slot: VisualSlotPlan) -> bool:
     tag_set = {tag.strip().lower() for tag in slot.intent_tags}
-    return bool(tag_set & _MEME_INTENT_TAGS) or any(
-        provider in _MEME_PROVIDERS for provider in preferred
+    if tag_set & _MEME_INTENT_TAGS:
+        return True
+    text = " ".join(
+        [
+            slot.paragraph_excerpt,
+            slot.visual_intent,
+            slot.generation_prompt,
+            slot.alt_text,
+            slot.caption,
+            " ".join(slot.search_queries),
+        ]
     )
+    return _text_has_meme_intent(text)
+
+
+def _text_has_meme_intent(text: str) -> bool:
+    normalized = text.strip().lower()
+    if not normalized:
+        return False
+    keywords = (
+        "表情包",
+        "meme",
+        "reaction",
+        "emoji",
+        "动图",
+        "搞笑",
+        "幽默",
+        "调侃",
+        "吐槽",
+        "玩笑",
+        "梗图",
+        "梗",
+        "无奈表情",
+        "尴尬表情",
+        "崩溃表情",
+        "社交传播",
+        "轻松表达",
+    )
+    return any(keyword in normalized for keyword in keywords)
 
 
 def _chain_for_slot(

@@ -46,6 +46,7 @@ def build_default_image_service_registry(
     *,
     settings: Settings,
     http_client: httpx.AsyncClient | None = None,
+    ai_client: object | None = None,
 ) -> ImageServiceRegistry:
     return ImageServiceRegistry(
         services=[
@@ -61,7 +62,11 @@ def build_default_image_service_registry(
             ImgflipMemeService(settings=settings, http_client=http_client),
             GiphyMemeService(settings=settings, http_client=http_client),
             BingMemeImageService(settings=settings, http_client=http_client),
-            SvgConceptDiagramService(settings=settings, http_client=http_client),
+            SvgConceptDiagramService(
+                settings=settings,
+                http_client=http_client,
+                ai_client=ai_client,
+            ),
         ]
     )
 

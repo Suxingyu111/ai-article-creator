@@ -14,6 +14,7 @@ describe('application routes', () => {
         '/workspace/:runId?',
         '/editor/:articleId?',
         '/billing',
+        '/billing/orders',
         '/settings',
         '/admin',
       ]),
@@ -25,6 +26,7 @@ describe('application routes', () => {
 
     expect(byPath.get('/articles')?.meta?.requiresAuth).toBe(true)
     expect(byPath.get('/articles/new')?.meta?.requiresAuth).toBe(true)
+    expect(byPath.get('/billing/orders')?.meta?.requiresAuth).toBe(true)
     expect(byPath.get('/settings')?.meta?.requiresAuth).toBe(true)
     expect(byPath.get('/admin')?.meta).toMatchObject({
       requiresAuth: true,

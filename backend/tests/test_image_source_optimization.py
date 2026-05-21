@@ -10,6 +10,7 @@ import pytest
 from app.ai.schemas import (
     AssetCandidate,
     AssetMatchAssessment,
+    MarkdownSemanticBlock,
     SelectedAssetCandidate,
     VisualAssetPlan,
     VisualSlotPlan,
@@ -29,8 +30,12 @@ from app.services.images.providers import (
 )
 from app.services.images.quality import VisualQualityGate
 from app.services.images.registry import build_default_image_service_registry
+from app.services.images.rendering import render_provider_svg
 from app.services.images.strategy import ImageServiceStrategy
-from app.workflows.article_creation.runner import _ensure_preferred_provider_coverage
+from app.workflows.article_creation.runner import (
+    _ensure_preferred_provider_coverage,
+    _fallback_visual_slot,
+)
 
 
 def _slot(
@@ -147,6 +152,101 @@ def test_explicit_giphy_preference_is_not_removed_by_humor_tag_guard() -> None:
 
     assert decision.selected_provider == "giphy"
     assert decision.fallback_chain[:3] == ["giphy", "imgflip", "bing_meme"]
+
+
+def test_meme_provider_preference_without_humor_intent_falls_back_to_svg() -> None:
+    settings = Settings(environment="test", asset_provider_mock_mode=True)
+    registry = build_default_image_service_registry(settings=settings)
+    strategy = ImageServiceStrategy(settings=settings, registry=registry)
+
+    slot = _slot(
+        visual_type="concept_svg",
+        provider_preference=["local_meme_template", "svg"],
+        tags=[],
+    ).model_copy(
+        update={
+            "paragraph_excerpt": "资料采集的首要任务是界定什么值得存，避免仓库迅速沦为垃圾堆。",
+            "visual_intent": "展示资料采集范围、价值判断和标签治理之间的关系。",
+            "generation_prompt": (
+                "Create a clean editorial diagram about knowledge base governance."
+            ),
+            "alt_text": "资料采集治理示意图",
+            "caption": "资料采集治理示意图",
+            "search_queries": ["knowledge base governance workflow"],
+        }
+    )
+
+    decision = strategy.decide(
+        slot=slot,
+        context=_context(),
+    )
+
+    assert decision.selected_provider == "svg"
+    assert "local_meme_template" not in decision.fallback_chain
+
+
+def test_fallback_slot_does_not_mark_serious_paragraph_as_meme() -> None:
+    block = MarkdownSemanticBlock(
+        block_id="section_1_p1",
+        section_id="section_1",
+        section_title="资料采集规范",
+        block_type="paragraph",
+        paragraph_index=1,
+        text="资料采集的首要任务是界定什么值得存，避免仓库迅速沦为垃圾堆。",
+        excerpt="资料采集的首要任务是界定什么值得存，避免仓库迅速沦为垃圾堆。",
+        anchor_hash="hash_section_1_p1",
+        start_offset=0,
+        end_offset=30,
+        word_count=30,
+    )
+
+    slot = _fallback_visual_slot(
+        slot_id="asset_slot_local_meme_template",
+        block=block,
+        selected_title="知识库图片治理",
+        preferred_provider="local_meme_template",
+    )
+
+    assert slot.visual_type == "concept_svg"
+    assert "humor" not in slot.intent_tags
+    assert "meme" not in slot.intent_tags
+    assert "meme" in slot.must_avoid
+
+
+def test_provider_svg_wraps_long_chinese_copy() -> None:
+    slot = _slot(
+        visual_type="concept_svg",
+        provider_preference=["svg"],
+    ).model_copy(
+        update={
+            "caption": (
+                "这张图对应本段关于资料采集的首要任务是界定什么值得存"
+                "否则仓库会迅速沦为垃圾堆"
+            ),
+            "visual_intent": (
+                "围绕段落内容配图：资料采集的首要任务是界定什么值得存，"
+                "否则仓库会迅速沦为垃圾堆，并通过分类标签保证复用。"
+            ),
+            "paragraph_excerpt": (
+                "资料采集的首要任务是界定什么值得存，否则仓库会迅速沦为垃圾堆。"
+                "我们建议用行动关联度倒推采集范围。"
+            ),
+        }
+    )
+
+    svg = render_provider_svg(
+        provider="svg",
+        slot=slot,
+        label="受控概念图",
+        variant="concept",
+    ).decode("utf-8")
+
+    assert "<tspan" in svg
+    assert (
+        "这张图对应本段关于资料采集的首要任务是界定什么值得存"
+        "否则仓库会迅速沦为垃圾堆</text>"
+        not in svg
+    )
 
 
 @pytest.mark.asyncio
