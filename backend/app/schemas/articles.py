@@ -167,6 +167,8 @@ class AssetRevisionRequest(BaseModel):
 class AssetRevisionResponse(BaseModel):
     asset_revision_id: str
     asset_id: str | None
+    article_id: str | None = None
+    version_id: str | None = None
     status: Literal["ready", "applied", "failed"]
     preview_url: str | None
     caption: str | None

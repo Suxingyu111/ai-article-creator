@@ -549,6 +549,7 @@ POST /api/assets/{asset_id}/detach
 - `edit_image` 需要 `ai_image_generation` 权益。
 - 第三方图库素材仍禁止直接 `edit_image`，返回 `asset_revision_license_restricted`。
 - 成功调用图库、AI 生图或表情包 provider 后会写入额度扣减或 VIP/管理员用量记录。
+- 当素材调整请求携带当前 `version_id` 时，`replace_search`、`regenerate`、`change_provider` 和 `detach` 会创建新的文章版本并更新 `Article.current_version_id`。这一步不额外消耗文章生成额度；会员校验仍只按素材目标 provider 和动作类型执行。
 
 ## 13. 管理员查看会员用量
 

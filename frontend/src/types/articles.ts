@@ -141,6 +141,8 @@ export interface AssetRevisionRequest {
 export interface AssetRevisionResponse {
   asset_revision_id: string
   asset_id: string | null
+  article_id?: string | null
+  version_id?: string | null
   status: 'ready' | 'applied' | 'failed'
   preview_url: string | null
   caption: string | null

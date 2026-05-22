@@ -816,7 +816,7 @@ interface ArticleListItem {
 
 权限要求：需要登录，只能访问自己的文章素材。
 
-返回文章关联素材列表，按创建时间倒序排列。素材查询必须同时校验 `article_id` 归属和素材 `user_id`，不能通过素材记录访问其他用户资源。
+返回文章当前生效素材列表，按创建时间倒序排列。素材查询必须同时校验 `article_id` 归属和素材 `user_id`，不能通过素材记录访问其他用户资源。已经通过素材调整接口 `detach` 移除，或被 `replace_search` / `regenerate` 新素材替换的旧素材，会保留在数据库和 `asset_revisions` 审计记录中，但不会继续出现在本列表里。
 
 素材响应现在会返回正文内联位置信息。前端应优先使用 `section_id`、`target_block_id`、`paragraph_index`、`match_score` 和 `selected_reason` 展示图片所属段落和匹配证据；完整调试信息仍保存在 `metadata` 中。
 
@@ -998,6 +998,44 @@ interface ArticleAsset {
 }
 ```
 
+### `GET /api/articles/{article_id}/asset-package`
+
+权限要求：需要登录，只能下载自己的文章素材包。
+
+将当前文章的生效素材图片打包为 ZIP 文件返回，供编辑页顶部“素材包”按钮下载。接口会复用 `GET /api/articles/{article_id}/assets` 的有效素材过滤规则：已 `detach` 或已被 `replace_search` / `regenerate` 新素材替换的旧素材不会进入压缩包。
+
+打包规则：
+
+- 仅打包有 `storage_url` 的当前生效素材。
+- `storage_url` 指向本地 `/generated-assets/...` 时，后端会从 `GENERATED_ASSETS_DIR` 解析真实文件并写入 ZIP。
+- `storage_url` 指向 `http` / `https` 时，后端会下载远程图片内容并写入 ZIP；上游返回非图片内容、空响应或失败状态时返回错误。
+- ZIP 内文件位于 `images/` 目录，命名格式为 `序号-素材标题.扩展名`，例如 `images/01-知识管理行动闭环.svg`。
+- 下载文件名使用文章标题或选题生成，格式为 `{文章名}-素材包.zip`。
+- 该接口是只读下载接口，不需要 `X-CSRF-Token`。
+
+成功响应：
+
+- HTTP 状态码：`200`
+- `Content-Type: application/zip`
+- `Content-Disposition: attachment; filename="..."; filename*=UTF-8''...`
+- Body：ZIP 二进制内容。
+
+错误响应：
+
+- `404 article_not_found`：文章不存在或当前用户无权访问。
+- `404 asset_package_empty`：当前文章没有可下载的生效素材。
+- `404 asset_package_asset_missing`：素材记录存在，但本地素材文件不存在。
+- `422 asset_package_unsupported_url`：素材地址既不是本地生成素材路径，也不是可下载的 `http` / `https` URL。
+- `502 asset_package_download_failed`：远程图片下载失败、上游返回错误、返回空内容或返回非图片内容。
+
+TypeScript 类型建议：
+
+```ts
+async function downloadArticleAssetPackage(articleId: string): Promise<Blob> {
+  // GET /api/articles/{article_id}/asset-package
+}
+```
+
 ### `PATCH /api/articles/{article_id}`
 
 权限要求：需要登录，且需要 `X-CSRF-Token`。
@@ -1173,7 +1211,16 @@ interface ArticleAsset {
 | `edit_image` | 对平台可编辑素材做图片编辑；第三方图库素材默认拒绝。 |
 | `change_provider` | 按 `provider_preference` 切换 provider。 |
 | `move` | 更新素材目标段落 metadata。 |
-| `detach` | 标记素材从文章中移除。 |
+| `detach` | 标记素材从文章中移除；如果能定位当前文章版本，会创建新版本并从 Markdown 中删除图片块和说明文字。 |
+
+行为说明：
+
+- `replace_search`、`regenerate` 和 `change_provider` 会生成新素材；如果 `version_id` 指向当前文章版本，或未传 `version_id` 但文章存在 `current_version_id`，接口会把当前 Markdown 中的旧素材 URL 替换为新素材 URL，创建新的 `ArticleVersion`，并更新 `Article.current_version_id`。
+- 素材被替换后，旧素材会写入 `metadata.superseded_by_asset_id`，后续 `GET /api/articles/{article_id}/assets` 只返回新素材。
+- `detach` 会写入 `metadata.detached=true`。当接口能定位当前文章版本时，会创建新的 `ArticleVersion`，并从 Markdown 中删除对应图片行及紧随其后的 caption 行。
+- 如果当前版本中找不到待调整素材的 `storage_url`，返回 `409 asset_revision_target_missing`，前端应刷新文章和素材后再重试。
+- 如果没有可应用的当前版本，`replace_search` / `regenerate` 仍会返回可预览的新素材 revision，但 `status=ready` 且 `version_id=null`；编辑器页面应始终携带当前 `version_id` 以完成直接应用。
+- `asset_revision_id` 使用 `assetrev_` 前缀加 32 位随机 hex，长度为 41；前端只应按字符串透传和展示，不要按 40 字符主键长度截断。
 
 会员与用量规则：
 
@@ -1188,7 +1235,9 @@ interface ArticleAsset {
 {
   "asset_revision_id": "assetrev_123",
   "asset_id": "asset_456",
-  "status": "ready",
+  "article_id": "article_123",
+  "version_id": "version_789",
+  "status": "applied",
   "preview_url": "/generated-assets/run_123/asset_123_replace_search_rev_abc.svg",
   "caption": "换成更真实的办公场景",
   "metadata": {
@@ -1208,6 +1257,7 @@ interface ArticleAsset {
 - `404 article_not_found`：文章不存在或无权访问。
 - `403 asset_revision_license_restricted`：第三方图库素材不允许直接 AI 二次编辑，应改用重新搜索替换。
 - `403 feature_forbidden`：当前用户无权使用目标 provider 或目标 AI 生图能力。
+- `409 asset_revision_target_missing`：当前文章版本中找不到这张素材，通常是页面状态已过期或正文图片已被其他版本调整。
 - `422`：请求字段不合法。
 
 ## AI 与素材配置

@@ -1,4 +1,7 @@
-from fastapi import APIRouter, Depends, Query
+import re
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentUser, get_current_user, get_db_session, require_csrf
@@ -25,8 +28,9 @@ router = APIRouter()
 def get_article_service(
     session: AsyncSession = Depends(get_db_session),
     current_user: CurrentUser = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
 ) -> ArticleService:
-    return ArticleService(session=session, current_user=current_user)
+    return ArticleService(session=session, current_user=current_user, settings=settings)
 
 
 def get_article_assistant_service(
@@ -75,6 +79,19 @@ async def list_article_assets(
     service: ArticleService = Depends(get_article_service),
 ) -> list[ArticleAssetRead]:
     return await service.list_assets(article_id)
+
+
+@router.get("/{article_id}/asset-package")
+async def download_article_asset_package(
+    article_id: str,
+    service: ArticleService = Depends(get_article_service),
+) -> Response:
+    package = await service.build_asset_package(article_id)
+    return Response(
+        content=package.content,
+        media_type="application/zip",
+        headers={"Content-Disposition": _attachment_content_disposition(package.filename)},
+    )
 
 
 @router.post(
@@ -152,3 +169,10 @@ async def archive_article(
     service: ArticleService = Depends(get_article_service),
 ) -> ArticleStatusResponse:
     return await service.archive(article_id)
+
+
+def _attachment_content_disposition(filename: str) -> str:
+    ascii_fallback = re.sub(r"[^A-Za-z0-9._-]+", "_", filename).strip("._")
+    if not ascii_fallback:
+        ascii_fallback = "article-assets.zip"
+    return f'attachment; filename="{ascii_fallback}"; filename*=UTF-8\'\'{quote(filename)}'

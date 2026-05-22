@@ -238,11 +238,36 @@
   - 编辑器“移除”素材时会同步从左侧正文预览删除对应 Markdown 图片块和说明文字，避免只从右侧素材列表移除但正文图片仍保留。
   - 补充后端回归测试覆盖 `regenerate + svg` 对普通用户可用，补充前端工具函数测试覆盖内联图片块移除。
   - 浏览器使用隔离 SQLite 后端和 Vite 前端完成真实验收：注册普通用户、生成文章、进入编辑器后依次点击“换一张”“重新生成”“移除”，均无错误 toast 和 console error；针对正文内联图片执行“移除”后，正文图片数量从 4 张降为 3 张。
+- 2026-05-22 素材调整按钮持久化修复：
+  - 修复文章编辑页右侧素材卡片“换一张”“重新生成”“移除”只创建素材 revision 或本地预览、没有真正更新当前文章版本的问题。
+  - `POST /api/assets/{asset_id}/revise` 在收到当前 `version_id` 时，会为 `replace_search`、`regenerate` 和 `detach` 创建新的 `ArticleVersion`，更新 `Article.current_version_id`，并在响应中返回 `article_id` 与 `version_id`。
+  - `replace_search` / `regenerate` 会把当前 Markdown 中的旧素材 URL 替换为新素材 URL；旧素材写入 `metadata.superseded_by_asset_id` 后不再出现在 `GET /api/articles/{article_id}/assets`。
+  - `detach` 会从当前 Markdown 中删除对应图片行和紧随其后的 caption 行，并将旧素材写入 `metadata.detached=true`，刷新页面后右侧素材列表不会恢复已移除图片。
+  - 前端编辑页点击三个按钮后改为等待后端应用完成，再重新拉取文章详情和当前生效素材列表；按钮提交期间会禁用当前素材操作，避免重复点击触发多次请求。
+  - 新增后端回归测试覆盖素材替换生成新版本、移除图片块和当前生效素材过滤；新增前端回归测试覆盖三个按钮 action、请求体和刷新行为。
+  - 浏览器验收使用隔离 SQLite 后端、`DEEPSEEK_API_KEY=`、`ARTICLE_GENERATION_DISPATCH_MODE=local`、`ASSET_PROVIDER_MOCK_MODE=true` 和 Vite 前端真实生成文章 `run_6adb1ba63ec64dac938881177da16edd`，进入编辑器后依次点击“换一张”“重新生成”“移除”：三次接口均返回 `status=applied`，正文图片数和当前素材数从 1 降为 0，页面无错误 toast、无 console error、无失败请求。截图保存在 `output/playwright/asset-revision-buttons/generated-editor-after-actions.png`。
+  - 已回归 `backend/.venv/bin/ruff check app tests`、`backend/.venv/bin/python -m pytest`（107 passed）、`npm run test:unit`（37 passed）、`npm run build` 和 `git diff --check`。
+- 2026-05-22 素材调整按钮 MySQL 500 修复：
+  - 复现用户截图中的 `POST /api/assets/asset_087f8b9faddc4b28b39a58a588bd07bc/revise` 500，确认请求体里的 `replace_search`、`regenerate`、`detach` action 和 `version_id` 都是正确的，根因是 `assetrev_` 前缀生成的主键长度为 41，而 MySQL 表 `asset_revisions.id` 仍是 `VARCHAR(40)`。
+  - 新增迁移 `20260522_0007_asset_revision_id_length.py`，将 `asset_revisions.id` 扩展为 `VARCHAR(48)`；同时更新 SQLAlchemy 模型和历史建表迁移，避免新库和已有库结构不一致。
+  - 补充 `test_database_id_prefixes_fit_declared_columns` 回归测试，显式断言 `assetrev` 生成 ID 能放入模型声明长度，避免 SQLite 测试环境再次漏掉 MySQL 严格模式下的长度错误。
+  - 已在本地 MySQL 执行 `alembic upgrade head`，当前 `alembic_version=20260522_0007`，`asset_revisions.id=varchar(48)`。
+  - 使用用户截图里的 `article_id`、`version_id` 和 `asset_id` 对三个动作做真实 MySQL flush 验证：`replace_search`、`regenerate`、`detach` 均返回 `status=applied`，并分别生成新素材/新版本或移除后新版本，不再出现 500。
+  - 浏览器验收使用本地 MySQL 后端和 Vite 前端完成登录、进入编辑器、依次点击“换一张”“重新生成”“移除”：三次 `/revise` 均返回 200 和 `status=applied`，`asset_revision_id` 长度为 41，最终正文图片数和当前素材数从 1 降为 0，错误 toast、console issue、失败请求和 4xx/5xx API 响应均为空。验收摘要和截图保存在 `output/playwright/asset-revision-buttons-mysql/`。
 - 2026-05-22 编辑器导出按钮修复：
   - 文章编辑页顶部“复制富文本”“导出 Markdown”“素材包”已接入真实点击行为；复制优先写入富文本 HTML 和纯文本，浏览器剪贴板受限时自动选中正文并提示快捷键复制。
-  - `导出 Markdown` 会把当前版本 Markdown 下载为 `.md` 文件；`素材包` 会导出包含文章信息、当前 Markdown 和素材 URL / provider / metadata 的 JSON 清单。
+  - `导出 Markdown` 会把当前版本 Markdown 下载为 `.md` 文件；`素材包` 已从前端 JSON 清单升级为后端 ZIP 打包下载，压缩包内包含文章当前生效素材图片。
   - 新增 `frontend/src/views/EditorView.test.ts`，覆盖三个按钮点击后分别触发复制和两个下载流程。
   - 浏览器使用隔离 SQLite 后端和 Vite 前端完成真实验收：生成文章进入编辑器后依次点击三个按钮，均有有效成功/降级提示，页面 console error 为空；截图保存在 `output/playwright/editor-export-buttons/`。
+- 2026-05-22 编辑器素材包 ZIP 下载：
+  - 新增 `GET /api/articles/{article_id}/asset-package`，编辑器“素材包”按钮会请求后端下载接口，不再在前端导出 JSON 清单。
+  - 后端会按当前文章的有效素材过滤规则排除已移除或已被替换的旧素材，只打包有 `storage_url` 的生效图片。
+  - 本地 `/generated-assets/...` 素材会从 `GENERATED_ASSETS_DIR` 读取真实文件；COS/CDN 等 `http` / `https` 图片会由后端下载后写入 ZIP。
+  - ZIP 内图片统一放在 `images/` 目录，按段落序号、正文块和创建时间排序，文件名保留素材标题并补齐原始扩展名。
+  - 新增后端回归测试覆盖本地 SVG/PNG 打包、旧素材过滤和 ZIP 内容校验；新增前端回归测试覆盖“素材包”按钮调用下载接口并下载 `application/zip`。
+  - 已回归 `backend/.venv/bin/ruff check backend/app backend/tests`、`backend/.venv/bin/python -m pytest`（108 passed）、`npm run test:unit`（37 passed）、`npm run build` 和 `git diff --check`。
+  - 浏览器验收使用隔离 SQLite 后端和 Vite 前端完成真实登录、进入编辑页、点击“素材包”并保存下载文件；下载文件名为 `浏览器素材包验证-素材包.zip`，ZIP 内容为 `images/01-知识管理行动闭环.svg` 和 `images/02-流程图.png`，浏览器 console error/warning 和点击后的失败请求均为空。
+  - 验收截图与下载产物保存在 `output/playwright/asset-package-download/run-hBTY8w/`。
 - 2026-05-22 配图策略面板交互优化：
   - 明确“配图策略”区域用于展示系统支持的 13 类图片 provider，并把原本无反馈的卡片升级为 provider 筛选器。
   - 点击 provider 卡片会高亮当前来源，并只显示该来源在本篇文章中实际生成的素材；点击“全部素材”恢复完整素材列表。
@@ -377,4 +402,4 @@
 - 增加任务失败后的“重新生成”或“从失败阶段重试”接口。
 - 将 SSE 实时通道从 DB polling 升级为 Redis Stream。
 - 增加 `AgentExecutionLog` 的管理后台查看页面。
-- 增加文章正文手动编辑保存、导出 Markdown/HTML、素材包下载、AI 建议差异高亮和版本对比回滚。
+- 增加文章正文手动编辑保存、导出 HTML、AI 建议差异高亮和版本对比回滚。

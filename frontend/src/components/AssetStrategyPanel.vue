@@ -4,6 +4,7 @@ import { Icon } from '@iconify/vue'
 
 const props = defineProps<{
   assets?: unknown[]
+  pendingAssetId?: string | null
 }>()
 
 const emit = defineEmits<{
@@ -236,8 +237,13 @@ function emitRevision(
   action: 'replace_search' | 'regenerate' | 'detach',
 ) {
   const id = assetId(asset)
-  if (!id) return
+  if (!id || props.pendingAssetId) return
   emit('revise', { assetId: id, action })
+}
+
+function isAssetPending(asset: Record<string, unknown>) {
+  const id = assetId(asset)
+  return Boolean(id && props.pendingAssetId === id)
 }
 
 function selectProvider(provider: string) {
@@ -328,6 +334,7 @@ function sourceHost(value: string) {
         :key="String(asset.asset_id ?? asset.id)"
         class="asset-result"
         :class="{ 'has-preview': assetImageUrl(asset) }"
+        :aria-busy="isAssetPending(asset)"
         data-test="asset-result"
       >
         <img v-if="assetImageUrl(asset)" :src="assetImageUrl(asset) ?? ''" :alt="assetLabel(asset)" />
@@ -346,6 +353,7 @@ function sourceHost(value: string) {
             <button
               type="button"
               data-test="asset-replace-search"
+              :disabled="isAssetPending(asset)"
               @click="emitRevision(asset, 'replace_search')"
             >
               换一张
@@ -353,11 +361,17 @@ function sourceHost(value: string) {
             <button
               type="button"
               data-test="asset-regenerate"
+              :disabled="isAssetPending(asset)"
               @click="emitRevision(asset, 'regenerate')"
             >
               重新生成
             </button>
-            <button type="button" data-test="asset-detach" @click="emitRevision(asset, 'detach')">
+            <button
+              type="button"
+              data-test="asset-detach"
+              :disabled="isAssetPending(asset)"
+              @click="emitRevision(asset, 'detach')"
+            >
               移除
             </button>
           </div>

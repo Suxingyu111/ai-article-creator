@@ -1,4 +1,4 @@
-import { requestJson } from './http'
+import { requestBlob, requestJson } from './http'
 import type {
   ArticleAsset,
   ArticleAssistantActionRequest,
@@ -33,6 +33,10 @@ export function listArticleVersions(articleId: string) {
 
 export function listArticleAssets(articleId: string) {
   return requestJson<ArticleAsset[]>(`/api/articles/${articleId}/assets`)
+}
+
+export function downloadArticleAssetPackage(articleId: string) {
+  return requestBlob(`/api/articles/${articleId}/asset-package`)
 }
 
 export function createArticleAssistantAction(

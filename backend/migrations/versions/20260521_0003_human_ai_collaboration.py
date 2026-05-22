@@ -76,7 +76,7 @@ def upgrade() -> None:
 
     op.create_table(
         "asset_revisions",
-        sa.Column("id", sa.String(length=40), nullable=False),
+        sa.Column("id", sa.String(length=48), nullable=False),
         sa.Column("user_id", sa.String(length=40), nullable=False),
         sa.Column("article_id", sa.String(length=40), nullable=False),
         sa.Column("base_version_id", sa.String(length=40), nullable=True),

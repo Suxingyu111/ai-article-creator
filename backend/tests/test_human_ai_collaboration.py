@@ -16,6 +16,7 @@ from app.models.articles import Article, ArticleRun, ArticleVersion
 from app.models.assets import Asset
 from app.models.enums import (
     ArticleStatus,
+    ArticleVersionStatus,
     PlanCode,
     RunStatus,
     UserRole,
@@ -726,5 +727,239 @@ async def test_asset_revision_replaces_assets_and_blocks_stock_image_edit():
         assert detached["asset_id"] is None
         assert detached["metadata"]["detached"] is True
         assert detached["metadata"]["revision"]["revision_action"] == "detach"
+
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_asset_revision_applies_replacement_to_current_article_version(tmp_path):
+    engine = create_async_engine(
+        "sqlite+aiosqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+
+    testing_session = async_sessionmaker(engine, expire_on_commit=False)
+    app = create_app()
+
+    async def override_get_session():
+        async with testing_session() as session:
+            yield session
+
+    app.dependency_overrides[get_session] = override_get_session
+    app.dependency_overrides[get_event_stream_sessionmaker] = lambda: testing_session
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as async_client:
+        csrf_token = await register_and_get_csrf(
+            async_client,
+            email="asset-revision-apply@example.com",
+        )
+        create_response = await async_client.post(
+            "/api/articles/runs",
+            json={**create_run_payload(), "asset_plan_review": False},
+            headers={"X-CSRF-Token": csrf_token},
+        )
+        created = create_response.json()
+
+        async with testing_session() as session:
+            user = (
+                await session.execute(
+                    select(User).where(User.email == "asset-revision-apply@example.com")
+                )
+            ).scalar_one()
+            article = await session.get(Article, created["article_id"])
+            assert article is not None
+            asset = Asset(
+                id=new_prefixed_id("asset"),
+                user_id=user.id,
+                article_id=created["article_id"],
+                run_id=created["run_id"],
+                provider="svg",
+                asset_type="svg",
+                title="原始概念图",
+                prompt="original concept image",
+                storage_url="/generated-assets/run_test/asset_original.svg",
+                metadata_json={
+                    "section_id": "section_1",
+                    "target_block_id": "section_1_p1",
+                    "paragraph_index": 1,
+                    "caption": "原始概念图",
+                },
+            )
+            version = ArticleVersion(
+                id=new_prefixed_id("version"),
+                article_id=created["article_id"],
+                version_no=1,
+                title="测试文章",
+                outline_json=None,
+                content_json={
+                    "type": "markdown",
+                    "markdown": (
+                        "# 测试文章\n\n正文段落。\n\n"
+                        "![原始概念图](/generated-assets/run_test/asset_original.svg)\n\n"
+                        "*原始概念图*"
+                    ),
+                },
+                content_markdown=(
+                    "# 测试文章\n\n正文段落。\n\n"
+                    "![原始概念图](/generated-assets/run_test/asset_original.svg)\n\n"
+                    "*原始概念图*"
+                ),
+                status=ArticleVersionStatus.completed.value,
+                created_by=user.id,
+            )
+            session.add_all([asset, version])
+            await session.flush()
+            article.current_version_id = version.id
+            article.status = ArticleStatus.completed.value
+            await session.commit()
+            asset_id = asset.id
+            version_id = version.id
+
+        revise_response = await async_client.post(
+            f"/api/assets/{asset_id}/revise",
+            json={
+                "article_id": created["article_id"],
+                "version_id": version_id,
+                "action": "replace_search",
+                "instruction": "换成更贴合正文的新图",
+                "provider_preference": ["svg"],
+            },
+            headers={"X-CSRF-Token": csrf_token},
+        )
+
+        assert revise_response.status_code == 200
+        revision = revise_response.json()
+        assert revision["status"] == "applied"
+        assert revision["version_id"].startswith("version_")
+        assert revision["asset_id"] != asset_id
+
+        detail_response = await async_client.get(f"/api/articles/{created['article_id']}")
+        assert detail_response.status_code == 200
+        detail = detail_response.json()
+        assert detail["current_version_id"] == revision["version_id"]
+        markdown = detail["current_version"]["content_markdown"]
+        assert revision["preview_url"] in markdown
+        assert "/generated-assets/run_test/asset_original.svg" not in markdown
+
+        assets_response = await async_client.get(f"/api/articles/{created['article_id']}/assets")
+        assert assets_response.status_code == 200
+        active_assets = assets_response.json()
+        assert [asset["id"] for asset in active_assets] == [revision["asset_id"]]
+
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_asset_revision_detach_removes_asset_block_from_current_article_version(tmp_path):
+    engine = create_async_engine(
+        "sqlite+aiosqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+
+    testing_session = async_sessionmaker(engine, expire_on_commit=False)
+    app = create_app()
+
+    async def override_get_session():
+        async with testing_session() as session:
+            yield session
+
+    app.dependency_overrides[get_session] = override_get_session
+    app.dependency_overrides[get_event_stream_sessionmaker] = lambda: testing_session
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as async_client:
+        csrf_token = await register_and_get_csrf(
+            async_client,
+            email="asset-revision-detach@example.com",
+        )
+        create_response = await async_client.post(
+            "/api/articles/runs",
+            json={**create_run_payload(), "asset_plan_review": False},
+            headers={"X-CSRF-Token": csrf_token},
+        )
+        created = create_response.json()
+
+        async with testing_session() as session:
+            user = (
+                await session.execute(
+                    select(User).where(User.email == "asset-revision-detach@example.com")
+                )
+            ).scalar_one()
+            article = await session.get(Article, created["article_id"])
+            assert article is not None
+            asset = Asset(
+                id=new_prefixed_id("asset"),
+                user_id=user.id,
+                article_id=created["article_id"],
+                run_id=created["run_id"],
+                provider="svg",
+                asset_type="svg",
+                title="可移除概念图",
+                prompt="detachable concept image",
+                storage_url="/generated-assets/run_test/asset_detach.svg",
+                metadata_json={"caption": "可移除概念图"},
+            )
+            version = ArticleVersion(
+                id=new_prefixed_id("version"),
+                article_id=created["article_id"],
+                version_no=1,
+                title="测试文章",
+                outline_json=None,
+                content_json={"type": "markdown"},
+                content_markdown=(
+                    "# 测试文章\n\n第一段。\n\n"
+                    "![可移除概念图](/generated-assets/run_test/asset_detach.svg)\n\n"
+                    "*可移除概念图*\n\n第二段。"
+                ),
+                status=ArticleVersionStatus.completed.value,
+                created_by=user.id,
+            )
+            session.add_all([asset, version])
+            await session.flush()
+            article.current_version_id = version.id
+            article.status = ArticleStatus.completed.value
+            await session.commit()
+            asset_id = asset.id
+            version_id = version.id
+
+        detach_response = await async_client.post(
+            f"/api/assets/{asset_id}/revise",
+            json={
+                "article_id": created["article_id"],
+                "version_id": version_id,
+                "action": "detach",
+                "instruction": "从正文中移除该素材",
+            },
+            headers={"X-CSRF-Token": csrf_token},
+        )
+
+        assert detach_response.status_code == 200
+        detached = detach_response.json()
+        assert detached["status"] == "applied"
+        assert detached["asset_id"] is None
+        assert detached["version_id"].startswith("version_")
+
+        detail_response = await async_client.get(f"/api/articles/{created['article_id']}")
+        assert detail_response.status_code == 200
+        markdown = detail_response.json()["current_version"]["content_markdown"]
+        assert "/generated-assets/run_test/asset_detach.svg" not in markdown
+        assert "可移除概念图" not in markdown
+        assert "第一段。" in markdown
+        assert "第二段。" in markdown
+
+        assets_response = await async_client.get(f"/api/articles/{created['article_id']}/assets")
+        assert assets_response.status_code == 200
+        assert assets_response.json() == []
 
     await engine.dispose()

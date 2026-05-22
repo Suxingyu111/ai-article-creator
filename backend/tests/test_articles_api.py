@@ -1,3 +1,6 @@
+import io
+import zipfile
+
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
@@ -5,6 +8,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
 from app.api.routes.article_runs import get_event_stream_sessionmaker
+from app.core.config import get_settings
 from app.core.db import get_session
 from app.core.identifiers import new_prefixed_id
 from app.main import create_app
@@ -137,3 +141,118 @@ async def test_article_assets_endpoint_returns_current_users_assets():
     assert payload[0]["selected_reason"] == "候选素材与段落意图匹配。"
     assert payload[0]["metadata"]["slot_id"] == "asset_slot_1"
     await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_article_asset_package_downloads_active_local_images_as_zip(tmp_path, monkeypatch):
+    assets_dir = tmp_path / "generated-assets"
+    run_dir = assets_dir / "run_123"
+    run_dir.mkdir(parents=True)
+    (run_dir / "asset_slot_1.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg"><text>图一</text></svg>',
+        encoding="utf-8",
+    )
+    (run_dir / "asset_slot_2.png").write_bytes(b"\x89PNG\r\n\x1a\nimage-two")
+    monkeypatch.setenv("GENERATED_ASSETS_DIR", str(assets_dir))
+    monkeypatch.setenv("GENERATED_ASSETS_URL_PATH", "/generated-assets")
+    get_settings.cache_clear()
+
+    engine = create_async_engine(
+        "sqlite+aiosqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+
+    testing_session = async_sessionmaker(engine, expire_on_commit=False)
+    app = create_app()
+
+    async def override_get_session():
+        async with testing_session() as session:
+            yield session
+
+    app.dependency_overrides[get_session] = override_get_session
+    app.dependency_overrides[get_event_stream_sessionmaker] = lambda: testing_session
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as async_client:
+        csrf_token = await register_and_get_csrf(async_client)
+        create_response = await async_client.post(
+            "/api/articles/runs",
+            json=create_run_payload(),
+            headers={"X-CSRF-Token": csrf_token},
+        )
+        assert create_response.status_code == 201
+        created = create_response.json()
+
+        async with testing_session() as session:
+            user = (
+                await session.execute(select(User).where(User.email == "library@example.com"))
+            ).scalar_one()
+            session.add_all(
+                [
+                    Asset(
+                        id=new_prefixed_id("asset"),
+                        user_id=user.id,
+                        article_id=created["article_id"],
+                        run_id=created["run_id"],
+                        provider="svg",
+                        asset_type="svg",
+                        title="知识管理行动闭环",
+                        prompt="knowledge management loop",
+                        source_url=None,
+                        storage_url="/generated-assets/run_123/asset_slot_1.svg",
+                        metadata_json={
+                            "caption": "知识管理行动闭环",
+                            "paragraph_index": 1,
+                        },
+                    ),
+                    Asset(
+                        id=new_prefixed_id("asset"),
+                        user_id=user.id,
+                        article_id=created["article_id"],
+                        run_id=created["run_id"],
+                        provider="mermaid",
+                        asset_type="diagram",
+                        title="流程图",
+                        prompt="diagram",
+                        source_url=None,
+                        storage_url="/generated-assets/run_123/asset_slot_2.png",
+                        metadata_json={
+                            "caption": "流程图",
+                            "paragraph_index": 2,
+                        },
+                    ),
+                    Asset(
+                        id=new_prefixed_id("asset"),
+                        user_id=user.id,
+                        article_id=created["article_id"],
+                        run_id=created["run_id"],
+                        provider="svg",
+                        asset_type="svg",
+                        title="已替换旧图",
+                        prompt="old",
+                        source_url=None,
+                        storage_url="/generated-assets/run_123/old.svg",
+                        metadata_json={"superseded_by_asset_id": "asset_new"},
+                    ),
+                ]
+            )
+            await session.commit()
+
+        response = await async_client.get(f"/api/articles/{created['article_id']}/asset-package")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/zip"
+    assert "attachment" in response.headers["content-disposition"]
+    assert ".zip" in response.headers["content-disposition"]
+    package = zipfile.ZipFile(io.BytesIO(response.content))
+    names = package.namelist()
+    assert names == ["images/01-知识管理行动闭环.svg", "images/02-流程图.png"]
+    assert package.read("images/01-知识管理行动闭环.svg").startswith(b"<svg")
+    assert package.read("images/02-流程图.png").startswith(b"\x89PNG")
+    await engine.dispose()
+    get_settings.cache_clear()

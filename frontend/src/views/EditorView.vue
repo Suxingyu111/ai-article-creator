@@ -7,14 +7,14 @@ import ArticleEditorPane from '../components/ArticleEditorPane.vue'
 import AssetStrategyPanel from '../components/AssetStrategyPanel.vue'
 import { articleStyleLabel } from '../config/articleStyles'
 import AppShell from '../layouts/AppShell.vue'
-import { getArticle, listArticleAssets, reviseAsset } from '../api/articles'
+import { downloadArticleAssetPackage, getArticle, listArticleAssets, reviseAsset } from '../api/articles'
 import type { ArticleAsset, ArticleDetail } from '../types/articles'
-import { removeMarkdownAssetBlock, replaceMarkdownAssetUrl } from '../utils/markdownAssets'
 
 const route = useRoute()
 const article = ref<ArticleDetail | null>(null)
 const assets = ref<ArticleAsset[]>([])
 const isLoading = ref(false)
+const pendingAssetId = ref<string | null>(null)
 const articleId = computed(() => String(route.params.articleId ?? ''))
 const markdown = computed(() => article.value?.current_version?.content_markdown ?? '')
 const editorialStyle = computed(() => {
@@ -98,39 +98,23 @@ function handleExportMarkdown() {
   ElMessage.success('Markdown 已导出。')
 }
 
-function handleDownloadAssetPackage() {
+async function handleDownloadAssetPackage() {
   if (!article.value) {
     ElMessage.warning('暂无可导出的素材包。')
     return
   }
-
-  const assetPackage = {
-    format_version: 1,
-    exported_at: new Date().toISOString(),
-    article: {
-      id: article.value.id,
-      title: article.value.title,
-      topic: article.value.topic,
-      current_version_id: article.value.current_version_id,
-    },
-    markdown: markdown.value,
-    assets: assets.value.map((asset) => ({
-      id: asset.id,
-      provider: asset.provider,
-      asset_type: asset.asset_type,
-      title: asset.title,
-      storage_url: asset.storage_url,
-      source_url: asset.source_url,
-      metadata: asset.metadata,
-    })),
+  if (assets.value.length === 0) {
+    ElMessage.warning('暂无可下载素材。')
+    return
   }
 
-  downloadTextFile(
-    JSON.stringify(assetPackage, null, 2),
-    `${exportBaseName.value}-素材包.json`,
-    'application/json;charset=utf-8',
-  )
-  ElMessage.success('素材包已导出。')
+  try {
+    const packageBlob = await downloadArticleAssetPackage(article.value.id)
+    downloadBlobFile(packageBlob, `${exportBaseName.value}-素材包.zip`)
+    ElMessage.success('素材包已打包下载。')
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '素材包下载失败。')
+  }
 }
 
 async function handleAssetRevision(payload: {
@@ -138,9 +122,10 @@ async function handleAssetRevision(payload: {
   action: 'replace_search' | 'regenerate' | 'detach'
 }) {
   if (!article.value) return
-  const sourceAsset = assets.value.find((asset) => asset.id === payload.assetId)
+  if (pendingAssetId.value) return
+  pendingAssetId.value = payload.assetId
   try {
-    const result = await reviseAsset(payload.assetId, {
+    await reviseAsset(payload.assetId, {
       article_id: article.value.id,
       version_id: article.value.current_version_id,
       action: payload.action,
@@ -152,47 +137,20 @@ async function handleAssetRevision(payload: {
             : '从文章中移除该素材',
       provider_preference: ['svg'],
     })
-    if (payload.action === 'detach') {
-      applyAssetRemovalPreview(sourceAsset)
-      assets.value = assets.value.filter((asset) => asset.id !== payload.assetId)
-    } else if (result.asset_id) {
-      applyAssetRevisionPreview(sourceAsset, result.preview_url)
-      assets.value = await listArticleAssets(article.value.id)
-    }
-    ElMessage.success('素材调整已生成。')
+    await loadArticle()
+    ElMessage.success(assetRevisionSuccessMessage(payload.action))
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '素材调整失败。')
+  } finally {
+    pendingAssetId.value = null
   }
 }
 
-function applyAssetRevisionPreview(sourceAsset: ArticleAsset | undefined, previewUrl: string | null) {
-  if (!article.value?.current_version) return
-  const contentMarkdown = article.value.current_version.content_markdown ?? ''
-  const nextMarkdown = replaceMarkdownAssetUrl(contentMarkdown, sourceAsset?.storage_url, previewUrl)
-  if (nextMarkdown === contentMarkdown) return
-
-  article.value = {
-    ...article.value,
-    current_version: {
-      ...article.value.current_version,
-      content_markdown: nextMarkdown,
-    },
+function assetRevisionSuccessMessage(action: 'replace_search' | 'regenerate' | 'detach') {
+  if (action === 'detach') {
+    return '素材已从文章中移除。'
   }
-}
-
-function applyAssetRemovalPreview(sourceAsset: ArticleAsset | undefined) {
-  if (!article.value?.current_version) return
-  const contentMarkdown = article.value.current_version.content_markdown ?? ''
-  const nextMarkdown = removeMarkdownAssetBlock(contentMarkdown, sourceAsset?.storage_url)
-  if (nextMarkdown === contentMarkdown) return
-
-  article.value = {
-    ...article.value,
-    current_version: {
-      ...article.value.current_version,
-      content_markdown: nextMarkdown,
-    },
-  }
+  return action === 'regenerate' ? '素材已重新生成。' : '已换成新的配图。'
 }
 
 async function copyRichArticleContent(contentMarkdown: string) {
@@ -242,6 +200,10 @@ async function copyRichArticleContent(contentMarkdown: string) {
 
 function downloadTextFile(content: string, filename: string, type: string) {
   const blob = new Blob([content], { type })
+  downloadBlobFile(blob, filename)
+}
+
+function downloadBlobFile(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
@@ -345,7 +307,11 @@ function safeFilename(value: string) {
         :version-id="article?.current_version_id"
         @applied="handleAssistantApplied"
       />
-      <AssetStrategyPanel :assets="assets" @revise="handleAssetRevision" />
+      <AssetStrategyPanel
+        :assets="assets"
+        :pending-asset-id="pendingAssetId"
+        @revise="handleAssetRevision"
+      />
     </div>
   </AppShell>
 </template>

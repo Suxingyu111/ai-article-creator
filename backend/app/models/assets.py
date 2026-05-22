@@ -34,7 +34,7 @@ class AssetRevision(Base):
     __tablename__ = "asset_revisions"
 
     id: Mapped[str] = mapped_column(
-        String(40),
+        String(48),
         primary_key=True,
         default=lambda: new_prefixed_id("assetrev"),
     )

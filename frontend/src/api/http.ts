@@ -27,20 +27,9 @@ export function setCsrfToken(token: string | null) {
 }
 
 export async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers)
-
-  if (init.body && !headers.has('Content-Type')) {
-    headers.set('Content-Type', 'application/json')
-  }
-
-  const method = (init.method ?? 'GET').toUpperCase()
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && csrfToken && !headers.has('X-CSRF-Token')) {
-    headers.set('X-CSRF-Token', csrfToken)
-  }
-
   const response = await fetch(apiUrl(path), {
     ...init,
-    headers,
+    headers: requestHeaders(init),
     credentials: 'include',
   })
 
@@ -57,6 +46,42 @@ export async function requestJson<T>(path: string, init: RequestInit = {}): Prom
   }
 
   return payload as T
+}
+
+export async function requestBlob(path: string, init: RequestInit = {}): Promise<Blob> {
+  const response = await fetch(apiUrl(path), {
+    ...init,
+    headers: requestHeaders(init),
+    credentials: 'include',
+  })
+
+  if (!response.ok) {
+    const payload = await parseResponse(response)
+    const errorPayload = asErrorPayload(payload)
+    throw new ApiError({
+      code: errorPayload.code,
+      detail: errorPayload.detail,
+      status: response.status,
+      payload,
+    })
+  }
+
+  return response.blob()
+}
+
+function requestHeaders(init: RequestInit) {
+  const headers = new Headers(init.headers)
+
+  if (init.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json')
+  }
+
+  const method = (init.method ?? 'GET').toUpperCase()
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && csrfToken && !headers.has('X-CSRF-Token')) {
+    headers.set('X-CSRF-Token', csrfToken)
+  }
+
+  return headers
 }
 
 async function parseResponse(response: Response) {

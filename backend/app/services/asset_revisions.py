@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentUser
@@ -11,6 +12,7 @@ from app.core.errors import AppError
 from app.core.identifiers import new_prefixed_id
 from app.models.articles import Article, ArticleVersion
 from app.models.assets import Asset, AssetRevision
+from app.models.enums import ArticleStatus, ArticleVersionStatus
 from app.models.users import User
 from app.schemas.articles import AssetRevisionRequest, AssetRevisionResponse
 from app.services.membership import MembershipPolicyService
@@ -47,7 +49,7 @@ class AssetRevisionService:
                 code="asset_not_found",
                 detail="素材不存在或无权访问。",
             )
-        await self._validate_version(article, payload.version_id)
+        base_version = await self._get_base_version(article, payload.version_id)
         if payload.action == "edit_image" and asset.provider in STOCK_IMAGE_PROVIDERS:
             raise AppError(
                 status_code=403,
@@ -57,13 +59,21 @@ class AssetRevisionService:
         if payload.action == "move":
             return await self._move_asset(asset, payload)
         if payload.action == "detach":
-            return await self._detach_asset(asset, payload)
+            return await self._detach_asset(article, base_version, asset, payload)
         provider = _target_provider(payload, asset)
         await self._ensure_revision_allowed(provider=provider, payload=payload, asset=asset)
-        return await self._create_replacement(asset, payload, provider=provider)
+        return await self._create_replacement(
+            article,
+            base_version,
+            asset,
+            payload,
+            provider=provider,
+        )
 
     async def _create_replacement(
         self,
+        article: Article,
+        base_version: ArticleVersion | None,
         asset: Asset,
         payload: AssetRevisionRequest,
         provider: str,
@@ -101,6 +111,14 @@ class AssetRevisionService:
         )
         self.session.add(new_asset)
         await self.session.flush()
+        applied_version = await self._apply_replacement_to_article_version(
+            article=article,
+            base_version=base_version,
+            source_asset=asset,
+            new_asset=new_asset,
+            payload=payload,
+        )
+        revision_status = "applied" if applied_version is not None else "ready"
         revision = AssetRevision(
             id=new_prefixed_id("assetrev"),
             user_id=self.current_user.id,
@@ -114,9 +132,10 @@ class AssetRevisionService:
             result_json={
                 "asset_id": new_asset.id,
                 "preview_url": storage_url,
+                "version_id": applied_version.id if applied_version is not None else None,
                 "metadata": revision_metadata,
             },
-            status="ready",
+            status=revision_status,
             usage_json={"provider": provider, "mode": "local_revision_fallback"},
         )
         self.session.add(revision)
@@ -124,7 +143,9 @@ class AssetRevisionService:
         return AssetRevisionResponse(
             asset_revision_id=revision.id,
             asset_id=new_asset.id,
-            status="ready",
+            article_id=article.id,
+            version_id=applied_version.id if applied_version is not None else None,
+            status=revision_status,
             preview_url=storage_url,
             caption=_string_or_none(revision_metadata.get("caption")),
             metadata=revision_metadata,
@@ -209,6 +230,8 @@ class AssetRevisionService:
 
     async def _detach_asset(
         self,
+        article: Article,
+        base_version: ArticleVersion | None,
         asset: Asset,
         payload: AssetRevisionRequest,
     ) -> AssetRevisionResponse:
@@ -222,6 +245,12 @@ class AssetRevisionService:
             },
         }
         asset.metadata_json = metadata
+        applied_version = await self._apply_detach_to_article_version(
+            article=article,
+            base_version=base_version,
+            asset=asset,
+            payload=payload,
+        )
         revision = AssetRevision(
             id=new_prefixed_id("assetrev"),
             user_id=self.current_user.id,
@@ -232,7 +261,11 @@ class AssetRevisionService:
             action="detach",
             instruction=payload.instruction,
             request_json=payload.model_dump(mode="json"),
-            result_json={"asset_id": None, "metadata": metadata},
+            result_json={
+                "asset_id": None,
+                "version_id": applied_version.id if applied_version is not None else None,
+                "metadata": metadata,
+            },
             status="applied",
             usage_json={},
         )
@@ -241,6 +274,8 @@ class AssetRevisionService:
         return AssetRevisionResponse(
             asset_revision_id=revision.id,
             asset_id=None,
+            article_id=article.id,
+            version_id=applied_version.id if applied_version is not None else None,
             status="applied",
             preview_url=None,
             caption=_string_or_none(metadata.get("caption")),
@@ -279,16 +314,138 @@ class AssetRevisionService:
             raise AppError(status_code=401, code="unauthenticated", detail="请先登录。")
         return user
 
-    async def _validate_version(self, article: Article, version_id: str | None) -> None:
-        if version_id is None:
-            return
-        version = await self.session.get(ArticleVersion, version_id)
+    async def _get_base_version(
+        self,
+        article: Article,
+        version_id: str | None,
+    ) -> ArticleVersion | None:
+        resolved_version_id = version_id or article.current_version_id
+        if resolved_version_id is None:
+            return None
+        version = await self.session.get(ArticleVersion, resolved_version_id)
         if version is None or version.article_id != article.id:
             raise AppError(
                 status_code=404,
                 code="article_version_not_found",
                 detail="文章版本不存在或无权访问。",
             )
+        return version
+
+    async def _apply_replacement_to_article_version(
+        self,
+        *,
+        article: Article,
+        base_version: ArticleVersion | None,
+        source_asset: Asset,
+        new_asset: Asset,
+        payload: AssetRevisionRequest,
+    ) -> ArticleVersion | None:
+        source_url = source_asset.storage_url
+        preview_url = new_asset.storage_url
+        if base_version is None or not source_url or not preview_url:
+            return None
+        content_markdown = base_version.content_markdown or ""
+        next_markdown = replace_markdown_asset_url(content_markdown, source_url, preview_url)
+        if next_markdown == content_markdown:
+            raise AppError(
+                status_code=409,
+                code="asset_revision_target_missing",
+                detail="当前文章版本中没有找到这张素材，请刷新页面后重试。",
+            )
+
+        source_metadata = {
+            **(source_asset.metadata_json or {}),
+            "superseded_by_asset_id": new_asset.id,
+            "revision": {
+                **_dict_or_empty((source_asset.metadata_json or {}).get("revision")),
+                "source_asset_id": source_asset.id,
+                "revision_action": payload.action,
+                "superseded_by_asset_id": new_asset.id,
+            },
+        }
+        source_asset.metadata_json = source_metadata
+        new_asset.metadata_json = {
+            **(new_asset.metadata_json or {}),
+            "replaces_asset_id": source_asset.id,
+        }
+        version = await self._create_applied_version(
+            article=article,
+            base_version=base_version,
+            content_markdown=next_markdown,
+            action=payload.action,
+            source_asset_id=source_asset.id,
+            new_asset_id=new_asset.id,
+        )
+        return version
+
+    async def _apply_detach_to_article_version(
+        self,
+        *,
+        article: Article,
+        base_version: ArticleVersion | None,
+        asset: Asset,
+        payload: AssetRevisionRequest,
+    ) -> ArticleVersion | None:
+        source_url = asset.storage_url
+        if base_version is None or not source_url:
+            return None
+        content_markdown = base_version.content_markdown or ""
+        next_markdown = remove_markdown_asset_block(content_markdown, source_url)
+        if next_markdown == content_markdown:
+            raise AppError(
+                status_code=409,
+                code="asset_revision_target_missing",
+                detail="当前文章版本中没有找到这张素材，请刷新页面后重试。",
+            )
+
+        return await self._create_applied_version(
+            article=article,
+            base_version=base_version,
+            content_markdown=next_markdown,
+            action=payload.action,
+            source_asset_id=asset.id,
+            new_asset_id=None,
+        )
+
+    async def _create_applied_version(
+        self,
+        *,
+        article: Article,
+        base_version: ArticleVersion,
+        content_markdown: str,
+        action: str,
+        source_asset_id: str,
+        new_asset_id: str | None,
+    ) -> ArticleVersion:
+        result = await self.session.execute(
+            select(func.max(ArticleVersion.version_no)).where(
+                ArticleVersion.article_id == article.id
+            )
+        )
+        version_no = int(result.scalar_one() or 0) + 1
+        content_json = _revision_content_json(
+            base_version=base_version,
+            content_markdown=content_markdown,
+            action=action,
+            source_asset_id=source_asset_id,
+            new_asset_id=new_asset_id,
+        )
+        version = ArticleVersion(
+            id=new_prefixed_id("version"),
+            article_id=article.id,
+            version_no=version_no,
+            title=base_version.title or article.title,
+            outline_json=base_version.outline_json,
+            content_json=content_json,
+            content_markdown=content_markdown,
+            status=ArticleVersionStatus.completed.value,
+            created_by=self.current_user.id,
+        )
+        self.session.add(version)
+        await self.session.flush()
+        article.current_version_id = version.id
+        article.status = ArticleStatus.completed.value
+        return version
 
     def _write_revision_svg(
         self,
@@ -347,3 +504,80 @@ def _escape_svg(value: str) -> str:
 
 def _string_or_none(value: object) -> str | None:
     return value if isinstance(value, str) else None
+
+
+def replace_markdown_asset_url(markdown: str, previous_url: str, next_url: str) -> str:
+    if previous_url == next_url:
+        return markdown
+    return markdown.replace(previous_url, next_url)
+
+
+def remove_markdown_asset_block(markdown: str, asset_url: str) -> str:
+    lines = markdown.splitlines()
+    next_lines: list[str] = []
+    for index, line in enumerate(lines):
+        if not _is_markdown_image_line_for_url(line, asset_url):
+            next_lines.append(line)
+            continue
+
+        cursor = index + 1
+        while cursor < len(lines) and not lines[cursor].strip():
+            cursor += 1
+        if cursor < len(lines) and _is_caption_line(lines[cursor]):
+            cursor += 1
+        while next_lines and not next_lines[-1].strip():
+            next_lines.pop()
+        next_lines.extend(lines[cursor:])
+        break
+    else:
+        return markdown
+
+    return _collapse_markdown_blank_lines("\n".join(next_lines)).strip()
+
+
+def _is_markdown_image_line_for_url(line: str, asset_url: str) -> bool:
+    stripped = line.strip()
+    if not stripped.startswith("![") or "](" not in stripped or not stripped.endswith(")"):
+        return False
+    return f"]({asset_url})" in stripped or f"]({asset_url} " in stripped
+
+
+def _is_caption_line(line: str) -> bool:
+    stripped = line.strip()
+    return stripped.startswith("*") and stripped.endswith("*")
+
+
+def _collapse_markdown_blank_lines(markdown: str) -> str:
+    while "\n\n\n" in markdown:
+        markdown = markdown.replace("\n\n\n", "\n\n")
+    return markdown
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _revision_content_json(
+    *,
+    base_version: ArticleVersion,
+    content_markdown: str,
+    action: str,
+    source_asset_id: str,
+    new_asset_id: str | None,
+) -> dict[str, Any]:
+    content_json = (
+        dict(base_version.content_json)
+        if isinstance(base_version.content_json, dict)
+        else {"type": "markdown"}
+    )
+    content_json["markdown"] = content_markdown
+    revisions = content_json.get("asset_revisions")
+    content_json["asset_revisions"] = [
+        *(revisions if isinstance(revisions, list) else []),
+        {
+            "action": action,
+            "source_asset_id": source_asset_id,
+            "new_asset_id": new_asset_id,
+        },
+    ]
+    return content_json

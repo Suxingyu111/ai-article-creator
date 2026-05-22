@@ -5,10 +5,11 @@ def test_mysql_sha2_auth_dependency_is_available() -> None:
     assert cryptography.__version__
 
 
-def test_database_id_prefixes_fit_string_40_columns() -> None:
+def test_database_id_prefixes_fit_declared_columns() -> None:
     from app.core.identifiers import new_prefixed_id
+    from app.models.assets import AssetRevision
 
-    prefixes = [
+    string_40_prefixes = [
         "aglog",
         "article",
         "asset",
@@ -27,4 +28,5 @@ def test_database_id_prefixes_fit_string_40_columns() -> None:
         "version",
     ]
 
-    assert all(len(new_prefixed_id(prefix)) <= 40 for prefix in prefixes)
+    assert all(len(new_prefixed_id(prefix)) <= 40 for prefix in string_40_prefixes)
+    assert len(new_prefixed_id("assetrev")) <= AssetRevision.__table__.c.id.type.length
