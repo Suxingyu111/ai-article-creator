@@ -35,6 +35,7 @@ interface ArticleRunState {
   generatedOutline: ResumeOutlineRequest['outline']
   generatedAssets: Array<Record<string, unknown>>
   assetPlanSlots: VisualAssetPlanSlot[]
+  editorialQualityEvents: ArticleRunEvent[]
 }
 
 export const useArticleRunsStore = defineStore('articleRuns', {
@@ -51,6 +52,7 @@ export const useArticleRunsStore = defineStore('articleRuns', {
     generatedOutline: [],
     generatedAssets: [],
     assetPlanSlots: [],
+    editorialQualityEvents: [],
   }),
 
   actions: {
@@ -162,6 +164,7 @@ export const useArticleRunsStore = defineStore('articleRuns', {
       this.generatedOutline = []
       this.generatedAssets = []
       this.assetPlanSlots = []
+      this.editorialQualityEvents = []
 
       const source = new EventSource(articleRunEventsUrl(runId), { withCredentials: true })
       const handleMessage = (message: MessageEvent) => {
@@ -221,6 +224,7 @@ export const useArticleRunsStore = defineStore('articleRuns', {
         'asset.candidate.rejected',
         'asset.candidates.scored',
         'asset.quality.checked',
+        'asset.vision.checked',
         'asset.persistence.retried',
         'asset.storage.started',
         'asset.storage.completed',
@@ -229,6 +233,17 @@ export const useArticleRunsStore = defineStore('articleRuns', {
         'asset.slot.skipped',
         'asset.all_completed',
         'article.version.created',
+        'editorial.brief.created',
+        'editorial.title.checked',
+        'editorial.outline.checked',
+        'editorial.body.section.checked',
+        'editorial.claims.created',
+        'editorial.claims.checked',
+        'editorial.visual.plan.checked',
+        'editorial.final.checked',
+        'editorial.repair.started',
+        'editorial.repair.completed',
+        'editorial.review_required',
         'run.completed',
         'run.failed',
       ]) {
@@ -253,6 +268,9 @@ export const useArticleRunsStore = defineStore('articleRuns', {
     },
 
     applyRunEvent(event: ArticleRunEvent) {
+      if (isEditorialQualityEvent(event)) {
+        this.editorialQualityEvents = upsertEvent(this.editorialQualityEvents, event)
+      }
       if (event.event === 'run.status.changed') {
         const nextStatus = event.data.to_status
         if (typeof nextStatus === 'string' && this.currentRun) {
@@ -353,4 +371,15 @@ function normalizeError(error: unknown) {
 
 function isTerminalEvent(event: ArticleRunEvent) {
   return ['run.completed', 'run.failed', 'run.cancelled'].includes(event.event)
+}
+
+function isEditorialQualityEvent(event: ArticleRunEvent) {
+  return event.event.startsWith('editorial.') || event.event === 'asset.vision.checked'
+}
+
+function upsertEvent(events: ArticleRunEvent[], event: ArticleRunEvent) {
+  if (events.some((item) => item.id === event.id)) {
+    return events
+  }
+  return [...events, event].sort((left, right) => left.sequence - right.sequence)
 }

@@ -15,6 +15,10 @@ class TitleCandidate(BaseModel):
     title: str
     style: str
     reason: str
+    pain_point: str | None = None
+    suspense_hook: str | None = None
+    promise: str | None = None
+    clickbait_risk: Literal["low", "medium", "high"] = "low"
     attraction_score: int = Field(ge=0, le=100)
     relevance_score: int = Field(ge=0, le=100)
 
@@ -32,6 +36,11 @@ class OutlineSection(BaseModel):
     key_points: list[str]
     expected_words: int
     visual_hint: str | None = None
+    pacing: str | None = None
+    reader_emotion: str | None = None
+    example_seed: str | None = None
+    fact_need: str | None = None
+    image_role: str | None = None
 
 
 class OutlineResult(BaseModel):

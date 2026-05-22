@@ -106,6 +106,11 @@ describe('AssetStrategyPanel', () => {
                 passed: true,
                 score: 87,
                 reasons: ['段落核心实体匹配'],
+                vision: {
+                  passed: true,
+                  score: 82,
+                  reasons: ['视觉内容符合叙事角色'],
+                },
               },
             },
           },
@@ -117,6 +122,8 @@ describe('AssetStrategyPanel', () => {
     expect(wrapper.text()).toContain('署名：Unsplash Tester')
     expect(wrapper.text()).toContain('质量门 87')
     expect(wrapper.text()).toContain('段落核心实体匹配')
+    expect(wrapper.text()).toContain('Vision 82')
+    expect(wrapper.text()).toContain('视觉内容符合叙事角色')
   })
 
   it('emits asset revision actions from result controls', async () => {

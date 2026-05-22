@@ -7,6 +7,7 @@ import { Check, Close, EditPen, Refresh } from '@element-plus/icons-vue'
 import AgentTimeline from '../components/AgentTimeline.vue'
 import ArticleEditorPane from '../components/ArticleEditorPane.vue'
 import AssetStrategyPanel from '../components/AssetStrategyPanel.vue'
+import EditorialQualityPanel from '../components/EditorialQualityPanel.vue'
 import QuotaPanel from '../components/QuotaPanel.vue'
 import StatusPill from '../components/StatusPill.vue'
 import AppShell from '../layouts/AppShell.vue'
@@ -300,6 +301,7 @@ async function reviseAssetPlan() {
 
       <aside class="right-rail">
         <QuotaPanel />
+        <EditorialQualityPanel :events="store.editorialQualityEvents" />
         <AssetStrategyPanel :assets="store.generatedAssets" />
       </aside>
     </div>

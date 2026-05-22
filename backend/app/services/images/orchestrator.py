@@ -14,7 +14,7 @@ from app.models.billing import QuotaBalance, UserEntitlement
 from app.models.users import User
 from app.services.asset_selection import AssetSelector
 from app.services.images.base import GeneratedAssetPayload, ImageServiceContext, StoredAsset
-from app.services.images.quality import VisualQualityGate
+from app.services.images.quality import VisionQualityGate, VisualQualityGate
 from app.services.images.registry import ImageServiceRegistry, build_default_image_service_registry
 from app.services.images.storage import build_asset_storage_service
 from app.services.images.strategy import ImageServiceStrategy
@@ -61,6 +61,7 @@ class VisualAssetOrchestrator:
         self.strategy = ImageServiceStrategy(settings=settings, registry=self.registry)
         self.selector = AssetSelector()
         self.quality_gate = VisualQualityGate()
+        self.vision_gate = VisionQualityGate()
         self.storage = build_asset_storage_service(settings)
 
     async def generate_assets(
@@ -248,6 +249,47 @@ class VisualAssetOrchestrator:
                     )
                     continue
 
+                vision_result = self.vision_gate.check(slot=active_slot, selected=selected)
+                await self.events.publish(
+                    run_id=run.id,
+                    event="asset.vision.checked",
+                    data={
+                        "slot_id": slot.slot_id,
+                        "provider": provider,
+                        "candidate_id": selected.candidate.candidate_id,
+                        "story_role": active_slot.provider_constraints.get("story_role"),
+                        **vision_result.model_dump(),
+                    },
+                )
+                if (
+                    self.settings.editorial_vision_check_enabled
+                    and not vision_result.passed
+                    and active_slot.visual_type in {"real_photo", "generated_image"}
+                ):
+                    failures.append(
+                        {
+                            "provider": provider,
+                            "reason": f"vision_gate_{vision_result.action}",
+                        }
+                    )
+                    await self.events.publish(
+                        run_id=run.id,
+                        event="asset.candidate.rejected",
+                        data={
+                            "slot_id": slot.slot_id,
+                            "provider": provider,
+                            "candidate_id": selected.candidate.candidate_id,
+                            "reason": vision_result.reasons,
+                        },
+                    )
+                    await self._publish_fallback(
+                        run=run,
+                        slot=slot,
+                        provider=provider,
+                        ranked_next=decision.fallback_chain[attempt_index:],
+                    )
+                    continue
+
                 payload = await self._generate_first_available_payload(
                     service=service,
                     slot=active_slot,
@@ -256,7 +298,10 @@ class VisualAssetOrchestrator:
                     run=run,
                     provider=provider,
                 )
-                payload.metadata["quality_gate"] = quality_result.model_dump()
+                payload.metadata["quality_gate"] = {
+                    **quality_result.model_dump(),
+                    "vision": vision_result.model_dump(),
+                }
                 asset_id = new_prefixed_id("asset")
                 await self.events.publish(
                     run_id=run.id,

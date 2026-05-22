@@ -687,6 +687,93 @@ a {
   margin-top: 12px;
 }
 
+.editorial-quality-panel {
+  display: grid;
+  gap: 12px;
+}
+
+.quality-final {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--color-teal);
+  border-radius: 999px;
+  background: var(--color-teal-soft);
+  color: var(--color-teal);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.quality-final.is-risk {
+  border-color: var(--color-rose);
+  background: var(--color-rose-soft);
+  color: var(--color-rose);
+}
+
+.quality-brief,
+.quality-note {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.quality-card-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.quality-card {
+  min-width: 0;
+  padding: 9px;
+  border: 1px solid var(--color-line);
+  border-radius: 7px;
+  background: #fffdf8;
+}
+
+.quality-card small,
+.quality-card strong {
+  display: block;
+}
+
+.quality-card small {
+  color: var(--color-muted);
+  font-size: 11px;
+}
+
+.quality-card strong {
+  margin-top: 3px;
+  font-size: 17px;
+  line-height: 1.15;
+}
+
+.quality-card.is-ok {
+  border-color: #9fd4c9;
+  background: #f0fdfa;
+}
+
+.quality-card.is-risk {
+  border-color: #efb2c0;
+  background: #fff1f3;
+}
+
+.quality-issues {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.quality-issues span {
+  padding: 4px 7px;
+  border-radius: 999px;
+  background: #fff4d6;
+  color: #92400e;
+  font-size: 11px;
+  font-weight: 700;
+}
+
 .asset-empty-state {
   margin: 12px 0 0;
   padding: 12px;

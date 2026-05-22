@@ -1,0 +1,1 @@
+{"case_id":"visual_story_role_001","topic":"知识管理行动闭环","required_checks":["绑定正文段落","有story_role","caption解释图文关系","避免generic stock"],"bad_queries":["office work","business meeting","workspace"]}

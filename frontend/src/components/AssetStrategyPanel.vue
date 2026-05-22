@@ -196,6 +196,14 @@ function assetQuality(asset: Record<string, unknown>) {
   return reasons ? `质量门 ${quality.score}：${reasons}` : `质量门 ${quality.score}`
 }
 
+function assetVision(asset: Record<string, unknown>) {
+  const quality = nestedRecord(assetMetadata(asset), 'quality_gate')
+  const vision = nestedRecord(quality, 'vision')
+  if (typeof vision.score !== 'number') return ''
+  const reasons = Array.isArray(vision.reasons) ? vision.reasons.map(String).join('、') : ''
+  return reasons ? `Vision ${vision.score}：${reasons}` : `Vision ${vision.score}`
+}
+
 function assetFallback(asset: Record<string, unknown>) {
   const strategy = nestedRecord(assetMetadata(asset), 'strategy')
   const chain = strategy.fallback_chain
@@ -331,6 +339,7 @@ function sourceHost(value: string) {
           <small class="asset-source">{{ assetSource(asset) }}</small>
           <small v-if="assetAttribution(asset)" class="asset-source">{{ assetAttribution(asset) }}</small>
           <small v-if="assetQuality(asset)" class="asset-match">{{ assetQuality(asset) }}</small>
+          <small v-if="assetVision(asset)" class="asset-match">{{ assetVision(asset) }}</small>
           <small v-if="assetFallback(asset)" class="asset-fallback">{{ assetFallback(asset) }}</small>
           <p v-if="assetReason(asset)" class="asset-reason">{{ assetReason(asset) }}</p>
           <div class="asset-actions">

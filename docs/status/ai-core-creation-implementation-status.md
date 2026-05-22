@@ -1,6 +1,6 @@
 # AI 核心创作流程实现状态
 
-更新时间：2026-05-21
+更新时间：2026-05-22
 
 ## 已完成范围
 
@@ -242,6 +242,24 @@
   - 点击 provider 卡片会高亮当前来源，并只显示该来源在本篇文章中实际生成的素材；点击“全部素材”恢复完整素材列表。
   - 本篇未使用的 provider 会显示“本篇暂未使用”状态；点击后下方出现解释文案，提示可在新建创作配图偏好或配图方案审阅中选择该来源。
   - 新增 `AssetStrategyPanel` 组件测试覆盖 provider 筛选、恢复全部和未使用 provider 空状态；浏览器使用隔离 SQLite 后端和 Vite 前端验证点击 Mermaid 后素材列表从 4 张缩为 1 张，点击全部恢复 4 张，点击 Unsplash 显示未使用说明，console error 为空。
+- 2026-05-22 Editorial Intelligence Layer 实现补充：
+  - 根据 `docs/design/article-editorial-intelligence-layer-design.md` 和 `docs/plans/editorial-intelligence-implementation-plan.md` 完成首批实现，保持用户可见 5 个智能体不变，在内部新增编辑质量增强层。
+  - 新增 `backend/app/ai/editorial_schemas.py`，定义 `EditorialBrief`、`ReaderJourneyPlan`、`EditorialQualityReport`、`BodyQualityReport`、`ClaimLedger`、`VisualNarrativeReport`、`VisionQualityResult` 和 `FinalEditorialQualityReport`。
+  - 扩展 `TitleCandidate` 和 `OutlineSection` 的结构化字段，标题候选现在记录 `pain_point`、`suspense_hook`、`promise` 和 `clickbait_risk`，大纲章节记录 `pacing`、`reader_emotion`、`example_seed`、`fact_need` 和 `image_role`。
+  - 新增 `backend/app/ai/prompts/*_v1.md` prompt 模板目录，并在 `ArticleRun.state_json.agent_audit` 中记录每个主 Agent 的 `prompt_version`、`prompt_hash`、`schema_name`、`schema_version`、`model`、`provider`、温度和 retry 配置。
+  - 新增 `backend/app/services/editorial/` 服务层，包含读者总纲规划、标题/大纲/正文/最终质量门、事实声明账本、配图叙事角色、视觉计划质量门和本地 eval runner。
+  - `ArticleCreationRunner` 已在标题前创建 `editorial_brief` 和 `reader_journey_plan`，在标题、大纲、正文、事实、配图计划和最终版本落库前后写入质量报告到 `ArticleRun.state_json`。
+  - 新增 SSE 事件：`editorial.brief.created`、`editorial.title.checked`、`editorial.outline.checked`、`editorial.body.section.checked`、`editorial.claims.created`、`editorial.claims.checked`、`editorial.visual.plan.checked`、`editorial.final.checked`、`editorial.repair.started`、`editorial.repair.completed`、`editorial.review_required`。
+  - 图片生成阶段新增 `VisionQualityGate` 和 `asset.vision.checked` 事件；真实照片和 AI 生图会检查核心实体、禁用元素、叙事角色和水印/文字风险，结构化图、SVG、Mermaid、Iconify 走轻量通过策略。最终素材 `metadata.quality_gate.vision` 会保存 vision 结果。
+  - 前端工作台新增 `EditorialQualityPanel`，展示内容总分、标题、大纲、正文、事实、配图和 Vision 分数；`AssetStrategyPanel` 现在展示每张图的 vision 校验理由。
+  - 新增配置项 `EDITORIAL_INTELLIGENCE_ENABLED`、`EDITORIAL_QUALITY_GATE_ENABLED`、`EDITORIAL_MAX_REPAIR_ATTEMPTS`、`EDITORIAL_CLAIM_CHECK_ENABLED`、`EDITORIAL_VISION_CHECK_ENABLED`、`EDITORIAL_MIN_FINAL_SCORE`、`EDITORIAL_PROMPT_VERSION`、`EDITORIAL_EVAL_MODE`。
+  - 新增后端测试 `backend/tests/test_editorial_intelligence.py`，覆盖总纲、质量门、ClaimLedger、配图叙事、VisionQualityGate 和 eval runner；更新 workflow 测试覆盖新增 state_json、SSE 和素材 metadata。
+  - 新增前端测试 `frontend/src/components/EditorialQualityPanel.test.ts`，并更新 store 和素材策略面板测试，覆盖 editorial 事件记录、质量面板展示和 vision 文案展示。
+  - 已执行目标验证：`backend/.venv/bin/python -m pytest backend/tests/test_editorial_intelligence.py backend/tests/test_article_generation_workflow.py -q`（11 passed）和 `npm run test:unit -- --run src/components/EditorialQualityPanel.test.ts src/stores/articleRuns.test.ts src/components/AssetStrategyPanel.test.ts`（10 passed）。
+  - 已执行完整回归：`backend/.venv/bin/ruff check backend/app backend/tests`（All checks passed）、`cd backend && .venv/bin/python -m pytest`（89 passed）、`cd frontend && npm run test:unit`（30 passed）、`cd frontend && npm run build`（通过）。
+  - 浏览器最终验收使用隔离 SQLite + WAL、Vite 前端、`ARTICLE_GENERATION_DISPATCH_MODE=local`、`ASSET_PROVIDER_MOCK_MODE=true`、`EDITORIAL_INTELLIGENCE_ENABLED=true`、`EDITORIAL_VISION_CHECK_ENABLED=true` 和无外部大模型 API key 的本地确定性链路完成注册、新建文章、生成完成、工作台质量面板检查、进入编辑器和素材 Vision 检查。
+  - 浏览器验收任务 `run_624ae6faab384d87bf12cba02893ce73` 已完成，文章 `article_f5bfd9c143aa4ea883038815ed302d84` 最终内容质量分 84；事件流包含全部 9 类关键事件，累计 133 条事件；共 5 条 `asset.vision.checked`，其中 4 条通过，最终 4 个入库素材全部带 `metadata.quality_gate.vision`。
+  - 浏览器验收截图与摘要保存在 `output/playwright/editorial-intelligence/`：`00-new-run-editorial-settings.png`、`01-workspace-editorial-quality.png`、`02-editor-assets-vision-quality.png` 和 `browser-validation-summary.json`；浏览器 console warning 为空。
 - 2026-05-22 AI 编辑助手确认流优化：
   - 修复编辑器工具栏“优化选中段落”“压缩”“扩写”在未选中正文时呈现为可见但禁用、用户点击无反馈的问题；现在按钮保持可点击，未选择段落会明确提示“请先选择一段正文”，无 AI 编辑权益时提示 VIP 权益限制。
   - AI 修改调整为明确的二段式确认流程：点击段落后先显示“AI 修改会先生成建议，不会自动保存”，生成建议后在正文上方展示“待确认修改”面板，并并列展示原文、建议、变更摘要和“确认应用并保存新版本”“放弃建议”操作。

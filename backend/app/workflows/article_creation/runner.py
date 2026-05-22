@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import json
+from pathlib import Path
 from typing import Any, TypeVar
 
 from pydantic import BaseModel, ValidationError
@@ -8,6 +10,14 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.client import AIClient
+from app.ai.editorial_schemas import (
+    BodyQualityReport,
+    ClaimLedger,
+    EditorialBrief,
+    EditorialQualityReport,
+    ReaderJourneyPlan,
+    VisualNarrativeReport,
+)
 from app.ai.schemas import (
     AssetPlacementResult,
     BodyResult,
@@ -27,6 +37,16 @@ from app.models.base import utc_now
 from app.models.enums import ArticleStatus, ArticleVersionStatus, RunStatus
 from app.models.observability import AgentExecutionLog
 from app.services.article_composer import ArticleComposer
+from app.services.editorial.claims import ClaimLedgerBuilder
+from app.services.editorial.planner import EditorialPlanner
+from app.services.editorial.quality import (
+    BodyQualityGate,
+    FinalEditorialQualityGate,
+    OutlineQualityGate,
+    RepairPolicy,
+    TitleQualityGate,
+)
+from app.services.editorial.visuals import VisualNarrativeGate, VisualNarrativePlanner
 from app.services.images.orchestrator import VisualAssetOrchestrator
 from app.services.markdown_semantics import MarkdownSemanticParser
 from app.services.run_events import RunEventPublisher
@@ -45,6 +65,16 @@ _STRUCTURED_JSON_SYSTEM_PROMPT = (
     "返回字段名、嵌套层级、数组结构和数据类型必须严格符合用户提供的 JSON Schema。"
 )
 
+_PROMPTS_DIR = Path(__file__).resolve().parents[2] / "ai" / "prompts"
+_PROMPT_TEMPLATE_BY_AGENT = {
+    "title_agent": "title_agent",
+    "outline_agent": "outline_agent",
+    "body_agent": "body_agent",
+    "asset_analysis_agent": "asset_analysis_agent",
+    "asset_generation_agent": "asset_generation_agent",
+    "editorial_quality_gate": "editorial_quality_gate",
+}
+
 _MEME_PROVIDERS = {"bing_meme", "giphy", "imgflip", "local_meme_template"}
 
 
@@ -62,6 +92,15 @@ class ArticleCreationRunner:
         )
         self.markdown_parser = MarkdownSemanticParser()
         self.article_composer = ArticleComposer()
+        self.editorial_planner = EditorialPlanner()
+        self.title_quality_gate = TitleQualityGate()
+        self.outline_quality_gate = OutlineQualityGate()
+        self.body_quality_gate = BodyQualityGate()
+        self.claim_ledger_builder = ClaimLedgerBuilder()
+        self.visual_narrative_planner = VisualNarrativePlanner()
+        self.visual_narrative_gate = VisualNarrativeGate()
+        self.final_editorial_quality_gate = FinalEditorialQualityGate()
+        self.repair_policy = RepairPolicy(max_attempts=settings.editorial_max_repair_attempts)
 
     async def run(self, run_id: str) -> None:
         run = await self._get_run(run_id)
@@ -97,8 +136,19 @@ class ArticleCreationRunner:
                 },
             )
 
+        brief, journey = await self._ensure_editorial_context(run)
         title_result = await self._generate_title(run)
-        run.state_json = {**(run.state_json or {}), "title_result": title_result.model_dump()}
+        title_quality_report = await self._check_title_quality(
+            run=run,
+            title_result=title_result,
+            brief=brief,
+        )
+        run.state_json = {
+            **(run.state_json or {}),
+            "title_result": title_result.model_dump(),
+            "title_quality_report": title_quality_report.model_dump(),
+            "reader_journey_plan": journey.model_dump(),
+        }
         await self.events.publish(
             run_id=run.id,
             event="title.candidates.created",
@@ -138,10 +188,18 @@ class ArticleCreationRunner:
                 detail="请先确认标题后再生成大纲。",
             )
 
+        brief, journey = await self._ensure_editorial_context(run)
         outline_result = await self._generate_outline(run, run.selected_title)
+        outline_quality_report = await self._check_outline_quality(
+            run=run,
+            outline_result=outline_result,
+            brief=brief,
+            journey=journey,
+        )
         run.state_json = {
             **(run.state_json or {}),
             "outline_result": outline_result.model_dump(),
+            "outline_quality_report": outline_quality_report.model_dump(),
         }
         await self.events.publish(
             run_id=run.id,
@@ -181,9 +239,23 @@ class ArticleCreationRunner:
                 detail="请先确认标题后再生成正文。",
         )
         outline_result = _outline_result_from_run(run)
+        brief, journey = await self._ensure_editorial_context(run)
 
         body_result = await self._generate_body(run, run.selected_title, outline_result)
-        run.state_json = {**(run.state_json or {}), "body": body_result.model_dump()}
+        body_quality_report = await self._check_body_quality(
+            run=run,
+            body_result=body_result,
+            outline_result=outline_result,
+            brief=brief,
+            journey=journey,
+        )
+        claim_ledger = await self._build_and_check_claims(run=run, body_result=body_result)
+        run.state_json = {
+            **(run.state_json or {}),
+            "body": body_result.model_dump(),
+            "body_quality_report": body_quality_report.model_dump(),
+            "claim_ledger": claim_ledger.model_dump(),
+        }
         await self.events.publish(
             run_id=run.id,
             event="body.completed",
@@ -211,7 +283,18 @@ class ArticleCreationRunner:
             body_result,
             semantic_blocks,
         )
-        run.state_json = {**(run.state_json or {}), "asset_plan": asset_plan.model_dump()}
+        asset_plan, visual_report = await self._check_visual_plan(
+            run=run,
+            asset_plan=asset_plan,
+            brief=brief,
+            journey=journey,
+            semantic_blocks=semantic_blocks,
+        )
+        run.state_json = {
+            **(run.state_json or {}),
+            "asset_plan": asset_plan.model_dump(),
+            "visual_narrative_report": visual_report.model_dump(),
+        }
         await self.events.publish(
             run_id=run.id,
             event="asset.plan.created",
@@ -265,6 +348,10 @@ class ArticleCreationRunner:
             blocks=semantic_blocks,
             placements=placements,
         )
+        final_editorial_report = await self._check_final_editorial_quality(
+            run=run,
+            asset_results=asset_results,
+        )
         version = await self._create_version(
             article=article,
             title=run.selected_title,
@@ -275,6 +362,7 @@ class ArticleCreationRunner:
                 **composed.content_json,
                 "assets": asset_results,
                 "markdown": composed.content_markdown,
+                "editorial_quality": final_editorial_report.model_dump(),
             },
         )
         article.current_version_id = version.id
@@ -287,6 +375,7 @@ class ArticleCreationRunner:
             "asset_results": asset_results,
             "asset_placements": [placement.model_dump() for placement in placements],
             "article_composer_warnings": composed.warnings,
+            "final_editorial_quality_report": final_editorial_report.model_dump(),
             "version_id": version.id,
         }
         await self.events.publish(
@@ -368,7 +457,8 @@ class ArticleCreationRunner:
         )
 
     async def _generate_title(self, run: ArticleRun) -> TitleResult:
-        await self._log_agent_start(run, "title_agent")
+        model = self.settings.deepseek_model_fast
+        await self._log_agent_start(run, "title_agent", model=model)
         payload = run.input_json
         topic = payload["topic"]
         title = f"{topic}：从信息收藏到智能行动"
@@ -385,6 +475,10 @@ class ArticleCreationRunner:
                     "title": title,
                     "style": "观点型",
                     "reason": "突出变化和行动价值，适合中文长文开篇。",
+                    "pain_point": "信息越收藏越多，却很难转化成行动。",
+                    "suspense_hook": "为什么同样使用 AI，有人只是整理资料，有人已经开始行动？",
+                    "promise": "给读者一套把资料转成下一步行动的方法。",
+                    "clickbait_risk": "low",
                     "attraction_score": 88,
                     "relevance_score": 94,
                 },
@@ -393,6 +487,10 @@ class ArticleCreationRunner:
                     "title": f"停止囤积资料：用 AI 建立{topic}行动系统",
                     "style": "行动型",
                     "reason": "用反差引出用户痛点。",
+                    "pain_point": "收藏很多资料，但真正复盘和行动很少。",
+                    "suspense_hook": "停止囤积之后，AI 能帮你补上哪一环？",
+                    "promise": "提供从输入到复盘的行动系统设计。",
+                    "clickbait_risk": "low",
                     "attraction_score": 84,
                     "relevance_score": 90,
                 },
@@ -401,7 +499,7 @@ class ArticleCreationRunner:
         }
         result = await self._complete_schema_json(
             schema=TitleResult,
-            model=self.settings.deepseek_model_fast,
+            model=model,
             messages=_schema_messages(
                 TitleResult,
                 (
@@ -413,11 +511,24 @@ class ArticleCreationRunner:
             ),
             fallback=fallback,
         )
-        await self._log_agent_completed(run, "title_agent", result.candidates[0].title)
+        self._record_agent_audit(
+            run=run,
+            agent_name="title_agent",
+            schema_name="TitleResult",
+            model=model,
+            temperature=0.4,
+        )
+        await self._log_agent_completed(
+            run,
+            "title_agent",
+            result.candidates[0].title,
+            model=model,
+        )
         return result
 
     async def _generate_outline(self, run: ArticleRun, selected_title: str) -> OutlineResult:
-        await self._log_agent_start(run, "outline_agent")
+        model = self.settings.deepseek_model_fast
+        await self._log_agent_start(run, "outline_agent", model=model)
         topic = run.input_json["topic"]
         fallback = {
             "outline": [
@@ -428,6 +539,11 @@ class ArticleCreationRunner:
                     "key_points": ["收藏越来越多", "回看越来越少", "行动闭环缺失"],
                     "expected_words": 650,
                     "visual_hint": "痛点对比图",
+                    "pacing": "用日常经历快速切入，再抛出核心矛盾。",
+                    "reader_emotion": "被理解、放松警惕",
+                    "example_seed": "晚上收藏十几篇文章，第二天却不知道先做什么。",
+                    "fact_need": "可引用信息过载或知识工作效率相关背景。",
+                    "image_role": "scene",
                 },
                 {
                     "id": "section_2",
@@ -436,6 +552,11 @@ class ArticleCreationRunner:
                     "key_points": ["自动摘要", "结构化归档", "行动建议"],
                     "expected_words": 900,
                     "visual_hint": "三层能力图",
+                    "pacing": "从痛点转入解释，逐层拆解 AI 的具体作用。",
+                    "reader_emotion": "看到方法的清晰感",
+                    "example_seed": "把一篇长文压缩为判断、清单和下周任务。",
+                    "fact_need": "说明摘要、归档和任务拆解的边界。",
+                    "image_role": "method",
                 },
                 {
                     "id": "section_3",
@@ -444,6 +565,11 @@ class ArticleCreationRunner:
                     "key_points": ["输入标准化", "周期复盘", "任务追踪"],
                     "expected_words": 900,
                     "visual_hint": "流程图",
+                    "pacing": "给出可照做步骤，最后回到读者自己的下一步。",
+                    "reader_emotion": "愿意尝试、产生行动冲动",
+                    "example_seed": "每周五用 AI 生成三条下周行动清单。",
+                    "fact_need": "避免绝对化效率承诺，强调适用条件。",
+                    "image_role": "action",
                 },
             ],
             "summary": (
@@ -453,7 +579,7 @@ class ArticleCreationRunner:
         }
         result = await self._complete_schema_json(
             schema=OutlineResult,
-            model=self.settings.deepseek_model_fast,
+            model=model,
             messages=_schema_messages(
                 OutlineResult,
                 (
@@ -466,7 +592,14 @@ class ArticleCreationRunner:
             ),
             fallback=fallback,
         )
-        await self._log_agent_completed(run, "outline_agent", result.summary)
+        self._record_agent_audit(
+            run=run,
+            agent_name="outline_agent",
+            schema_name="OutlineResult",
+            model=model,
+            temperature=0.4,
+        )
+        await self._log_agent_completed(run, "outline_agent", result.summary, model=model)
         return result
 
     async def _generate_body(
@@ -475,7 +608,8 @@ class ArticleCreationRunner:
         selected_title: str,
         outline_result: OutlineResult,
     ) -> BodyResult:
-        await self._log_agent_start(run, "body_agent")
+        model = self.settings.deepseek_model_pro
+        await self._log_agent_start(run, "body_agent", model=model)
         sections: list[BodySection] = []
         full_parts = [f"# {selected_title}\n\n"]
         for section in outline_result.outline:
@@ -491,7 +625,7 @@ class ArticleCreationRunner:
             )
             markdown = ""
             async for delta in self.ai.stream_text(
-                model=self.settings.deepseek_model_pro,
+                model=model,
                 messages=[
                     {
                         "role": "user",
@@ -534,7 +668,19 @@ class ArticleCreationRunner:
                 data={"section_id": section.id, "word_count": word_count},
             )
         result = BodyResult(sections=sections, full_markdown="".join(full_parts).strip())
-        await self._log_agent_completed(run, "body_agent", f"{len(sections)} 个章节")
+        self._record_agent_audit(
+            run=run,
+            agent_name="body_agent",
+            schema_name="BodyResult",
+            model=model,
+            temperature=0.4,
+        )
+        await self._log_agent_completed(
+            run,
+            "body_agent",
+            f"{len(sections)} 个章节",
+            model=model,
+        )
         return result
 
     async def _plan_assets(
@@ -545,7 +691,8 @@ class ArticleCreationRunner:
         body_result: BodyResult,
         semantic_blocks: list[MarkdownSemanticBlock],
     ) -> VisualAssetPlan:
-        await self._log_agent_start(run, "asset_analysis_agent")
+        model = self.settings.deepseek_model_fast
+        await self._log_agent_start(run, "asset_analysis_agent", model=model)
         preferred_providers = _preferred_asset_providers(run)
         max_asset_slots = _max_asset_slots_for_run(run, self.settings)
         fallback_slots = _fallback_visual_slots(
@@ -557,7 +704,7 @@ class ArticleCreationRunner:
         fallback = {"slots": [slot.model_dump() for slot in fallback_slots]}
         result = await self._complete_schema_json(
             schema=VisualAssetPlan,
-            model=self.settings.deepseek_model_fast,
+            model=model,
             messages=_schema_messages(
                 VisualAssetPlan,
                 (
@@ -581,10 +728,18 @@ class ArticleCreationRunner:
             preferred_providers=preferred_providers,
             max_slots=max_asset_slots,
         )
+        self._record_agent_audit(
+            run=run,
+            agent_name="asset_analysis_agent",
+            schema_name="VisualAssetPlan",
+            model=model,
+            temperature=0.4,
+        )
         await self._log_agent_completed(
             run,
             "asset_analysis_agent",
             f"{len(result.slots)} 个配图槽",
+            model=model,
         )
         return result
 
@@ -594,13 +749,26 @@ class ArticleCreationRunner:
         article: Article,
         asset_plan: VisualAssetPlan,
     ) -> tuple[list[dict[str, Any]], list[AssetPlacementResult]]:
-        await self._log_agent_start(run, "asset_generation_agent")
+        model = "multi-provider-asset-orchestrator"
+        await self._log_agent_start(run, "asset_generation_agent", model=model)
         results, placements = await self.asset_orchestrator.generate_assets(
             run=run,
             article=article,
             asset_plan=asset_plan,
         )
-        await self._log_agent_completed(run, "asset_generation_agent", f"{len(results)} 个素材")
+        self._record_agent_audit(
+            run=run,
+            agent_name="asset_generation_agent",
+            schema_name="AssetPlacementResult[]",
+            model=model,
+            temperature=0.0,
+        )
+        await self._log_agent_completed(
+            run,
+            "asset_generation_agent",
+            f"{len(results)} 个素材",
+            model=model,
+        )
         return results, placements
 
     async def _create_version(
@@ -637,7 +805,282 @@ class ArticleCreationRunner:
         await self.session.flush()
         return version
 
-    async def _log_agent_start(self, run: ArticleRun, agent_name: str) -> None:
+    async def _ensure_editorial_context(
+        self,
+        run: ArticleRun,
+    ) -> tuple[EditorialBrief, ReaderJourneyPlan]:
+        state = run.state_json or {}
+        existing_brief = state.get("editorial_brief")
+        existing_journey = state.get("reader_journey_plan")
+        if isinstance(existing_brief, dict) and isinstance(existing_journey, dict):
+            return (
+                EditorialBrief.model_validate(existing_brief),
+                ReaderJourneyPlan.model_validate(existing_journey),
+            )
+
+        brief = self.editorial_planner.build_brief(run.input_json or {})
+        journey = self.editorial_planner.build_reader_journey(brief)
+        run.state_json = {
+            **state,
+            "editorial_brief": brief.model_dump(),
+            "reader_journey_plan": journey.model_dump(),
+            "prompt_versions": {
+                "title_agent": self.settings.editorial_prompt_version,
+                "outline_agent": self.settings.editorial_prompt_version,
+                "body_agent": self.settings.editorial_prompt_version,
+                "asset_analysis_agent": self.settings.editorial_prompt_version,
+                "asset_generation_agent": self.settings.editorial_prompt_version,
+                "editorial_quality_gate": self.settings.editorial_prompt_version,
+            },
+        }
+        await self.events.publish(
+            run_id=run.id,
+            event="editorial.brief.created",
+            data=brief.model_dump(),
+        )
+        await self.session.flush()
+        return brief, journey
+
+    async def _check_title_quality(
+        self,
+        *,
+        run: ArticleRun,
+        title_result: TitleResult,
+        brief: EditorialBrief,
+    ) -> EditorialQualityReport:
+        report = self.title_quality_gate.check(title_result=title_result, brief=brief)
+        await self.events.publish(
+            run_id=run.id,
+            event="editorial.title.checked",
+            data=report.model_dump(),
+        )
+        await self._record_repair_suggestion(run=run, report=report)
+        return report
+
+    async def _check_outline_quality(
+        self,
+        *,
+        run: ArticleRun,
+        outline_result: OutlineResult,
+        brief: EditorialBrief,
+        journey: ReaderJourneyPlan,
+    ) -> EditorialQualityReport:
+        report = self.outline_quality_gate.check(
+            outline_result=outline_result,
+            brief=brief,
+            journey=journey,
+        )
+        await self.events.publish(
+            run_id=run.id,
+            event="editorial.outline.checked",
+            data=report.model_dump(),
+        )
+        await self._record_repair_suggestion(run=run, report=report)
+        return report
+
+    async def _check_body_quality(
+        self,
+        *,
+        run: ArticleRun,
+        body_result: BodyResult,
+        outline_result: OutlineResult,
+        brief: EditorialBrief,
+        journey: ReaderJourneyPlan,
+    ) -> BodyQualityReport:
+        report = self.body_quality_gate.check(
+            body_result=body_result,
+            outline_result=outline_result,
+            brief=brief,
+            journey=journey,
+        )
+        for section_report in report.section_reports:
+            await self.events.publish(
+                run_id=run.id,
+                event="editorial.body.section.checked",
+                data=section_report.model_dump(),
+            )
+        await self._record_repair_suggestion(run=run, report=report)
+        return report
+
+    async def _build_and_check_claims(
+        self,
+        *,
+        run: ArticleRun,
+        body_result: BodyResult,
+    ) -> ClaimLedger:
+        if not self.settings.editorial_claim_check_enabled:
+            ledger = ClaimLedger()
+            await self.events.publish(
+                run_id=run.id,
+                event="editorial.claims.created",
+                data=ledger.model_dump(),
+            )
+            await self.events.publish(
+                run_id=run.id,
+                event="editorial.claims.checked",
+                data=ledger.model_dump(),
+            )
+            return ledger
+
+        ledger = self.claim_ledger_builder.build(body_result)
+        await self.events.publish(
+            run_id=run.id,
+            event="editorial.claims.created",
+            data=ledger.model_dump(),
+        )
+        checked = self.claim_ledger_builder.check(ledger)
+        await self.events.publish(
+            run_id=run.id,
+            event="editorial.claims.checked",
+            data=checked.model_dump(),
+        )
+        return checked
+
+    async def _check_visual_plan(
+        self,
+        *,
+        run: ArticleRun,
+        asset_plan: VisualAssetPlan,
+        brief: EditorialBrief,
+        journey: ReaderJourneyPlan,
+        semantic_blocks: list[MarkdownSemanticBlock],
+    ) -> tuple[VisualAssetPlan, VisualNarrativeReport]:
+        enriched = self.visual_narrative_planner.enrich_plan(
+            plan=asset_plan,
+            brief=brief,
+            journey=journey,
+            semantic_blocks=semantic_blocks,
+        )
+        report = self.visual_narrative_gate.check(plan=enriched, semantic_blocks=semantic_blocks)
+        await self.events.publish(
+            run_id=run.id,
+            event="editorial.visual.plan.checked",
+            data=report.model_dump(),
+        )
+        await self._record_repair_suggestion(run=run, report=report)
+        return enriched, report
+
+    async def _check_final_editorial_quality(
+        self,
+        *,
+        run: ArticleRun,
+        asset_results: list[dict[str, Any]],
+    ):
+        state = run.state_json or {}
+        title_report = EditorialQualityReport.model_validate(state["title_quality_report"])
+        outline_report = EditorialQualityReport.model_validate(state["outline_quality_report"])
+        body_report = BodyQualityReport.model_validate(state["body_quality_report"])
+        claim_ledger = ClaimLedger.model_validate(state.get("claim_ledger") or {})
+        visual_payload = state.get("visual_narrative_report")
+        visual_report = (
+            VisualNarrativeReport.model_validate(visual_payload)
+            if isinstance(visual_payload, dict)
+            else None
+        )
+        report = self.final_editorial_quality_gate.check(
+            title_report=title_report,
+            outline_report=outline_report,
+            body_report=body_report,
+            claim_ledger=claim_ledger,
+            visual_report=visual_report,
+            asset_results=asset_results,
+            min_score=self.settings.editorial_min_final_score,
+        )
+        await self.events.publish(
+            run_id=run.id,
+            event="editorial.final.checked",
+            data=report.model_dump(),
+        )
+        await self._record_repair_suggestion(run=run, report=report)
+        return report
+
+    async def _record_repair_suggestion(
+        self,
+        *,
+        run: ArticleRun,
+        report: EditorialQualityReport,
+    ) -> None:
+        if report.passed or not report.issue_codes:
+            return
+        state = run.state_json or {}
+        history = list(state.get("repair_history") or [])
+        attempt = (
+            sum(
+                1
+                for item in history
+                if isinstance(item, dict) and item.get("stage") == report.stage
+            )
+            + 1
+        )
+        item = self.repair_policy.next_history_item(
+            stage=report.stage,
+            reason=report.issue_codes[0],
+            attempt=attempt,
+            action="record_repair_suggestion",
+        )
+        if item is None:
+            await self.events.publish(
+                run_id=run.id,
+                event="editorial.review_required",
+                data={
+                    "stage": report.stage,
+                    "issue_codes": report.issue_codes,
+                    "score": report.score,
+                },
+            )
+            return
+        await self.events.publish(
+            run_id=run.id,
+            event="editorial.repair.started",
+            data=item.model_dump(),
+        )
+        history.append(item.model_dump())
+        run.state_json = {**state, "repair_history": history}
+        await self.events.publish(
+            run_id=run.id,
+            event="editorial.repair.completed",
+            data={
+                **item.model_dump(),
+                "repair_suggestions": report.repair_suggestions,
+            },
+        )
+
+    def _record_agent_audit(
+        self,
+        *,
+        run: ArticleRun,
+        agent_name: str,
+        schema_name: str,
+        model: str,
+        temperature: float,
+    ) -> None:
+        state = run.state_json or {}
+        audit = dict(state.get("agent_audit") or {})
+        prompt_version = _prompt_version_for_agent(
+            agent_name=agent_name,
+            version=self.settings.editorial_prompt_version,
+        )
+        audit[agent_name] = {
+            "agent_name": agent_name,
+            "prompt_version": prompt_version,
+            "prompt_hash": _prompt_hash(prompt_version),
+            "schema_name": schema_name,
+            "schema_version": "v1",
+            "model": model,
+            "provider": _provider_for_model(model),
+            "temperature": temperature,
+            "transport_retries": self.settings.ai_transport_max_retries,
+            "semantic_retries": self.settings.ai_semantic_max_retries,
+            "finish_reason": "completed",
+        }
+        run.state_json = {**state, "agent_audit": audit}
+
+    async def _log_agent_start(
+        self,
+        run: ArticleRun,
+        agent_name: str,
+        model: str | None = None,
+    ) -> None:
         self.session.add(
             AgentExecutionLog(
                 id=new_prefixed_id("aglog"),
@@ -647,6 +1090,7 @@ class ArticleCreationRunner:
                 node_name=agent_name,
                 status="running",
                 input_summary=run.input_json.get("topic"),
+                model=model,
             )
         )
         await self.events.publish(
@@ -660,6 +1104,7 @@ class ArticleCreationRunner:
         run: ArticleRun,
         agent_name: str,
         output_summary: str,
+        model: str | None = None,
     ) -> None:
         self.session.add(
             AgentExecutionLog(
@@ -670,6 +1115,7 @@ class ArticleCreationRunner:
                 node_name=agent_name,
                 status="completed",
                 output_summary=output_summary,
+                model=model,
             )
         )
         await self.events.publish(
@@ -1160,6 +1606,33 @@ def _must_include_for_block(block: MarkdownSemanticBlock) -> list[str]:
     if "AI" in text or "知识管理" in text:
         return ["AI", "knowledge", "workspace"]
     return []
+
+
+def _prompt_version_for_agent(*, agent_name: str, version: str) -> str:
+    if version.endswith(".md"):
+        return version.removesuffix(".md")
+    base_name = _PROMPT_TEMPLATE_BY_AGENT.get(agent_name, agent_name)
+    if version.startswith(f"{base_name}_"):
+        return version
+    return f"{base_name}_{version}"
+
+
+def _prompt_hash(prompt_version: str) -> str:
+    path = _PROMPTS_DIR / f"{prompt_version}.md"
+    if not path.exists():
+        return "sha256:missing"
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    return f"sha256:{digest}"
+
+
+def _provider_for_model(model: str) -> str:
+    if model.startswith("deepseek"):
+        return "deepseek"
+    if model.startswith("multi-provider"):
+        return "orchestrator"
+    if model.startswith("gpt") or model.startswith("openai"):
+        return "openai"
+    return "local"
 
 
 def _agent_index(agent_name: str) -> int:

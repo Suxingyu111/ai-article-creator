@@ -171,6 +171,38 @@ class Settings(BaseSettings):
         default=True,
         validation_alias="ASSET_QUALITY_GATE_ENABLED",
     )
+    editorial_intelligence_enabled: bool = Field(
+        default=True,
+        validation_alias="EDITORIAL_INTELLIGENCE_ENABLED",
+    )
+    editorial_quality_gate_enabled: bool = Field(
+        default=True,
+        validation_alias="EDITORIAL_QUALITY_GATE_ENABLED",
+    )
+    editorial_max_repair_attempts: int = Field(
+        default=2,
+        validation_alias="EDITORIAL_MAX_REPAIR_ATTEMPTS",
+    )
+    editorial_claim_check_enabled: bool = Field(
+        default=True,
+        validation_alias="EDITORIAL_CLAIM_CHECK_ENABLED",
+    )
+    editorial_vision_check_enabled: bool = Field(
+        default=True,
+        validation_alias="EDITORIAL_VISION_CHECK_ENABLED",
+    )
+    editorial_min_final_score: int = Field(
+        default=75,
+        validation_alias="EDITORIAL_MIN_FINAL_SCORE",
+    )
+    editorial_prompt_version: str = Field(
+        default="v1",
+        validation_alias="EDITORIAL_PROMPT_VERSION",
+    )
+    editorial_eval_mode: Literal["disabled", "sample", "full"] = Field(
+        default="disabled",
+        validation_alias="EDITORIAL_EVAL_MODE",
+    )
     asset_derivatives_enabled: bool = Field(
         default=False,
         validation_alias="ASSET_DERIVATIVES_ENABLED",

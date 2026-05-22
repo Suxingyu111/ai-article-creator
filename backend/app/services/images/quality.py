@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from app.ai.editorial_schemas import VisionQualityResult
 from app.ai.schemas import SelectedAssetCandidate, VisualSlotPlan
 
 
@@ -102,6 +103,99 @@ class VisualQualityGate:
         )
 
 
+class VisionQualityGate:
+    def check(
+        self,
+        *,
+        slot: VisualSlotPlan,
+        selected: SelectedAssetCandidate,
+    ) -> VisionQualityResult:
+        if (
+            slot.visual_type in {"diagram", "icon", "concept_svg", "chart"}
+            or selected.candidate.provider in {"svg", "mermaid", "iconify"}
+            or selected.candidate.asset_type in {"svg", "diagram", "icon"}
+        ):
+            return VisionQualityResult(
+                passed=True,
+                score=max(75, selected.assessment.final_score),
+                reasons=["结构化或系统生成素材不需要额外视觉识别"],
+                required_entities_present=True,
+                forbidden_entities_absent=True,
+                story_role_match=True,
+                watermark_or_text_risk="low",
+                action="accept",
+            )
+
+        score = selected.assessment.final_score
+        reasons: list[str] = []
+        candidate_text = _candidate_text(selected)
+        required_entities_present = True
+        if slot.must_include:
+            required_entities_present = all(
+                _entity_present(value, candidate_text) for value in slot.must_include
+            )
+        if required_entities_present:
+            reasons.append("视觉候选包含核心实体或无需实体校验")
+        else:
+            reasons.append("视觉候选缺少 must_include 中的核心实体")
+            score -= 30
+
+        forbidden_entities_absent = not any(
+            _entity_present(value, candidate_text) for value in slot.must_avoid
+        )
+        if forbidden_entities_absent:
+            reasons.append("未发现 must_avoid 中的禁止元素")
+        else:
+            reasons.append("视觉候选疑似包含禁止元素")
+            score -= 25
+
+        story_role = str(slot.provider_constraints.get("story_role") or "")
+        story_role_match = _story_role_matches(
+            story_role=story_role,
+            slot=slot,
+            candidate_text=candidate_text,
+        )
+        if story_role_match:
+            reasons.append("视觉内容符合叙事角色")
+        else:
+            reasons.append("视觉内容和叙事角色关联较弱")
+            score -= 12
+
+        watermark_or_text_risk: Literal["low", "medium", "high"] = "low"
+        if any(word in candidate_text for word in ("watermark", "logo", "text overlay")):
+            watermark_or_text_risk = "high"
+            reasons.append("候选可能存在水印、logo 或文字遮挡")
+            score -= 25
+
+        score = max(0, min(100, score))
+        passed = (
+            score >= max(60, slot.match_threshold - 10)
+            and required_entities_present
+            and forbidden_entities_absent
+            and watermark_or_text_risk != "high"
+        )
+        action: Literal["accept", "try_next_candidate", "fallback_provider", "skip_slot"]
+        if passed:
+            action = "accept"
+        elif slot.risk_level == "high":
+            action = "skip_slot"
+        elif not required_entities_present or not forbidden_entities_absent:
+            action = "try_next_candidate"
+        else:
+            action = "fallback_provider"
+
+        return VisionQualityResult(
+            passed=passed,
+            score=score,
+            reasons=reasons,
+            required_entities_present=required_entities_present,
+            forbidden_entities_absent=forbidden_entities_absent,
+            story_role_match=story_role_match,
+            watermark_or_text_risk=watermark_or_text_risk,
+            action=action,
+        )
+
+
 def _required_entities_present(*, slot: VisualSlotPlan, selected: SelectedAssetCandidate) -> bool:
     if not slot.must_include:
         return True
@@ -146,3 +240,58 @@ def _license_acceptable(*, candidate) -> bool:
 
 def _metadata_has_blocked_policy(metadata: dict) -> bool:
     return str(metadata.get("safety_policy") or "").lower() == "blocked"
+
+
+def _candidate_text(selected: SelectedAssetCandidate) -> str:
+    candidate = selected.candidate
+    return " ".join(
+        value
+        for value in [
+            candidate.source_title,
+            candidate.source_alt,
+            candidate.source_url,
+            candidate.preview_url,
+            str(candidate.raw_metadata.get("query") or ""),
+            str(candidate.raw_metadata.get("tags") or ""),
+            str(candidate.raw_metadata.get("description") or ""),
+        ]
+        if value
+    ).lower()
+
+
+def _story_role_matches(*, story_role: str, slot: VisualSlotPlan, candidate_text: str) -> bool:
+    if not story_role:
+        return True
+    combined = f"{slot.visual_intent} {slot.paragraph_excerpt} {candidate_text}".lower()
+    if story_role == "method":
+        return any(
+            word in combined
+            for word in ("workflow", "process", "step", "task", "流程", "步骤", "任务")
+        )
+    if story_role == "proof":
+        return bool(slot.must_include) or any(
+            word in combined
+            for word in ("building", "city", "data", "chart", "case", "证据", "案例")
+        )
+    if story_role == "scene":
+        return any(
+            word in combined
+            for word in ("office", "workspace", "city", "home", "场景", "工作")
+        )
+    return True
+
+
+def _entity_present(value: str, candidate_text: str) -> bool:
+    normalized = value.strip().lower()
+    if not normalized:
+        return False
+    aliases = {
+        "海滩": ["beach"],
+        "腾讯": ["tencent"],
+        "深圳": ["shenzhen"],
+        "建筑": ["building", "architecture"],
+        "知识": ["knowledge"],
+        "工作台": ["workspace"],
+    }
+    values = [normalized, *aliases.get(normalized, [])]
+    return any(item in candidate_text for item in values)

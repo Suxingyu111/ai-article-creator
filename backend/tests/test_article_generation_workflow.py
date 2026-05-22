@@ -156,22 +156,65 @@ async def test_article_creation_runner_auto_mode_completes_article_without_hitl_
     assert assets[0].metadata_json["paragraph_index"] == 1
     assert assets[0].metadata_json["match_score"] >= 70
     assert "title_result" in run.state_json
+    first_title = run.state_json["title_result"]["candidates"][0]
+    assert first_title["pain_point"]
+    assert first_title["suspense_hook"]
+    assert first_title["promise"]
+    assert first_title["clickbait_risk"] == "low"
+    assert "editorial_brief" in run.state_json
+    assert "reader_journey_plan" in run.state_json
+    agent_audit = run.state_json["agent_audit"]
+    for agent_name, schema_name, provider in [
+        ("title_agent", "TitleResult", "deepseek"),
+        ("outline_agent", "OutlineResult", "deepseek"),
+        ("body_agent", "BodyResult", "deepseek"),
+        ("asset_analysis_agent", "VisualAssetPlan", "deepseek"),
+        ("asset_generation_agent", "AssetPlacementResult[]", "orchestrator"),
+    ]:
+        assert agent_audit[agent_name]["agent_name"] == agent_name
+        assert agent_audit[agent_name]["prompt_version"].endswith("_v1")
+        assert agent_audit[agent_name]["prompt_hash"].startswith("sha256:")
+        assert agent_audit[agent_name]["schema_name"] == schema_name
+        assert agent_audit[agent_name]["schema_version"] == "v1"
+        assert agent_audit[agent_name]["provider"] == provider
+    assert "title_quality_report" in run.state_json
     assert "outline_result" in run.state_json
+    first_outline_section = run.state_json["outline_result"]["outline"][0]
+    assert first_outline_section["pacing"]
+    assert first_outline_section["reader_emotion"]
+    assert first_outline_section["example_seed"]
+    assert first_outline_section["fact_need"]
+    assert first_outline_section["image_role"]
+    assert "outline_quality_report" in run.state_json
     assert "body" in run.state_json
+    assert "body_quality_report" in run.state_json
+    assert "claim_ledger" in run.state_json
     assert "body_semantic_blocks" in run.state_json
+    assert "visual_narrative_report" in run.state_json
+    assert "final_editorial_quality_report" in run.state_json
     assert "asset_placements" in run.state_json
     assert "asset_results" in run.state_json
+    assert assets[0].metadata_json["quality_gate"]["vision"]["passed"] is True
     assert run.state_json["asset_plan"]["slots"][0]["provider_preference"][0] == "pexels"
     assert "svg" in run.state_json["asset_plan"]["slots"][0]["provider_preference"]
     assert "run.started" in event_names
+    assert "editorial.brief.created" in event_names
     assert "title.candidates.created" in event_names
+    assert "editorial.title.checked" in event_names
     assert "outline.created" in event_names
+    assert "editorial.outline.checked" in event_names
     assert "body.delta" in event_names
+    assert "editorial.body.section.checked" in event_names
+    assert "editorial.claims.created" in event_names
+    assert "editorial.claims.checked" in event_names
     assert "asset.semantic_blocks.created" in event_names
+    assert "editorial.visual.plan.checked" in event_names
     assert "asset.candidates.created" in event_names
     assert "asset.candidates.scored" in event_names
+    assert "asset.vision.checked" in event_names
     assert "asset.completed" in event_names
     assert "asset.placement.completed" in event_names
+    assert "editorial.final.checked" in event_names
     assert "run.completed" == event_names[-1]
     assert "hitl.required" not in event_names
 

@@ -27,6 +27,18 @@ describe('articleRuns store', () => {
 
     expect(store.assetPlanSlots[0].enabled).toBe(false)
   })
+
+  it('records editorial quality events for the workspace quality panel', () => {
+    const store = useArticleRunsStore()
+
+    store.applyRunEvent(createEvent('editorial.title.checked', { passed: true, score: 86 }))
+    store.applyRunEvent(createEvent('asset.vision.checked', { passed: true, score: 82 }))
+
+    expect(store.editorialQualityEvents.map((event) => event.event)).toEqual([
+      'editorial.title.checked',
+      'asset.vision.checked',
+    ])
+  })
 })
 
 function createEvent(event: string, data: Record<string, unknown>): ArticleRunEvent {

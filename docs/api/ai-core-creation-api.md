@@ -1,6 +1,6 @@
 # AI 核心创作流程接口文档
 
-更新时间：2026-05-21
+更新时间：2026-05-22
 
 本文档记录 AI 核心创作流程本批次新增和变更的接口行为，覆盖创作任务异步执行、默认自动创作闭环、可选 Human-in-the-loop 标题/大纲/配图方案确认、SSE 实时事件、文章管理、文章版本读取、AI 编辑助手和素材调整。用户认证、CSRF、会员权益和基础错误结构沿用 `docs/api/user-module-api.md` 与 `docs/api/backend-initial-api.md`。
 
@@ -345,14 +345,21 @@ const source = new EventSource(`/api/articles/runs/${runId}/events?follow=true`,
 | `hitl.resumed` | 用户确认标题/大纲，或 `auto` 模式下系统自动确认后，任务继续执行。 |
 | `agent.started` | 某个智能体开始执行，包含 `agent_name` 和 `agent_index`。 |
 | `agent.completed` | 某个智能体执行完成，包含 `agent_name` 和 `agent_index`。 |
+| `editorial.brief.created` | Editorial Intelligence Layer 已生成文章编辑总纲，包含读者痛点、内容承诺、平台和语气约束。 |
 | `title.candidates.created` | 标题候选已生成。 |
+| `editorial.title.checked` | 标题质量门完成，包含 `score`、`passed`、`issue_codes`、`repair_suggestions`。 |
 | `outline.created` | 大纲已生成。 |
+| `editorial.outline.checked` | 大纲质量门完成，检查叙事层次、实例、方法和配图提示。 |
 | `body.section.started` | 正文章节开始生成。 |
 | `body.delta` | 正文流式片段。 |
 | `body.section.completed` | 正文章节生成完成。 |
+| `editorial.body.section.checked` | 单节正文质量门完成，包含段落长度、实例、观点、行动建议和修复建议。 |
 | `body.completed` | 正文全部生成完成。 |
+| `editorial.claims.created` | 已从正文中抽取事实声明账本 `ClaimLedger`，包含高风险事实数量。 |
+| `editorial.claims.checked` | 事实声明已完成处理；高风险未处理数量写入 `unresolved_high_risk_count`。 |
 | `asset.semantic_blocks.created` | 正文语义段落锚点已解析完成，包含 `block_count` 和 `section_count`。 |
 | `asset.plan.created` | 配图计划已生成。 |
+| `editorial.visual.plan.checked` | 配图叙事质量门完成，检查锚点、图片密度、叙事角色、泛图库风险和 caption 关系。 |
 | `asset.plan.review_required` | 配图方案等待人工审阅，包含 `slots` 和 `max_slots`。 |
 | `asset.plan.updated` | 用户要求 AI 重拟或调整待审配图方案。 |
 | `asset.plan.resumed` | 用户确认配图方案，任务继续进入素材生成。 |
@@ -367,6 +374,7 @@ const source = new EventSource(`/api/articles/runs/${runId}/events?follow=true`,
 | `asset.candidates.scored` | 某个配图槽候选素材已完成匹配评分，包含 `best_score`、`passed` 和 `candidate_id`。 |
 | `asset.candidate.rejected` | 某个候选因低匹配、质量门、版权、安全或重复被拒绝。 |
 | `asset.quality.checked` | 最终候选已完成图文质量门检查，包含 `score`、`passed`、`action` 和拒绝/通过原因。 |
+| `asset.vision.checked` | 最终候选已完成视觉内容校验，包含 `required_entities_present`、`forbidden_entities_absent`、`story_role_match` 和 `score`。 |
 | `asset.slot.skipped` | 某个配图槽因低匹配、无候选或 provider 失败被跳过。 |
 | `asset.persistence.retried` | 真实图库候选下载失败后，系统已按评分顺序尝试下一个候选，包含 `slot_id`、最终 `selected_candidate_id` 和 `error_count`。 |
 | `asset.storage.started` | 最终素材开始写入统一存储，包含 `provider` 和 `content_type`。 |
@@ -375,9 +383,68 @@ const source = new EventSource(`/api/articles/runs/${runId}/events?follow=true`,
 | `asset.placement.completed` | 某个素材已根据正文锚点插入目标段落之后。 |
 | `asset.all_completed` | 所有素材处理完成，包含 `asset_count` 和 `skipped_count`。 |
 | `article.version.created` | 文章版本已创建。 |
+| `editorial.final.checked` | 标题、大纲、正文、事实和图片的最终质量汇总完成，包含各维度分数和阻断问题。 |
+| `editorial.repair.started` | 某阶段质量门未通过，系统记录一次自动修复建议或降级处理。 |
+| `editorial.repair.completed` | 修复建议已写入 `repair_history`。 |
+| `editorial.review_required` | 自动修复次数耗尽或问题需要人工审阅。 |
 | `run.completed` | 创作任务完成。 |
 | `run.failed` | 创作任务失败。 |
 | `run.cancelled` | 创作任务取消。 |
+
+Editorial Intelligence Layer 的中间状态会写入 `ArticleRun.state_json`，前端通常不直接依赖该字段，但后端排障和后续管理端可读取：
+
+```json
+{
+  "editorial_brief": {},
+  "reader_journey_plan": {},
+  "title_result": {
+    "candidates": [
+      {
+        "pain_point": "信息越收藏越多，却很难转化成行动。",
+        "suspense_hook": "为什么同样使用 AI，有人只是整理资料，有人已经开始行动？",
+        "promise": "给读者一套把资料转成下一步行动的方法。",
+        "clickbait_risk": "low"
+      }
+    ]
+  },
+  "outline_result": {
+    "outline": [
+      {
+        "pacing": "用日常经历快速切入，再抛出核心矛盾。",
+        "reader_emotion": "被理解、放松警惕",
+        "example_seed": "晚上收藏十几篇文章，第二天却不知道先做什么。",
+        "fact_need": "可引用信息过载或知识工作效率相关背景。",
+        "image_role": "scene"
+      }
+    ]
+  },
+  "title_quality_report": {},
+  "outline_quality_report": {},
+  "body_quality_report": {},
+  "claim_ledger": {},
+  "visual_narrative_report": {},
+  "final_editorial_quality_report": {},
+  "prompt_versions": {},
+  "agent_audit": {
+    "title_agent": {
+      "agent_name": "title_agent",
+      "prompt_version": "title_agent_v1",
+      "prompt_hash": "sha256:...",
+      "schema_name": "TitleResult",
+      "schema_version": "v1",
+      "model": "deepseek-v4-flash",
+      "provider": "deepseek",
+      "temperature": 0.4,
+      "transport_retries": 1,
+      "semantic_retries": 2,
+      "finish_reason": "completed"
+    }
+  },
+  "repair_history": []
+}
+```
+
+`prompt_version` 对应后端 `backend/app/ai/prompts/*_v1.md` 模板文件；`prompt_hash` 用于在质量回归或线上排障时确认本次运行使用的是哪一版提示词契约。
 
 ## 文章管理接口
 
@@ -619,7 +686,17 @@ interface ArticleListItem {
         "passed": true,
         "score": 86,
         "reasons": ["段落核心实体匹配", "授权信息可接受"],
-        "action": "accept"
+        "action": "accept",
+        "vision": {
+          "passed": true,
+          "score": 82,
+          "required_entities_present": true,
+          "forbidden_entities_absent": true,
+          "story_role_match": true,
+          "watermark_or_text_risk": "low",
+          "action": "accept",
+          "reasons": ["视觉内容符合叙事角色"]
+        }
       },
       "safety": {
         "sanitized": true,
@@ -917,6 +994,14 @@ interface ArticleAsset {
 | `LOCAL_MEME_TEMPLATE_DIR` | `backend/assets/meme-templates` | 本地精选表情包模板目录。 |
 | `ASSET_PROVIDER_MOCK_MODE` | `false` | 本地验证开关。开启后 provider 生成本地可验证 SVG，不调用外部 API。 |
 | `ASSET_QUALITY_GATE_ENABLED` | `true` | 是否启用最终图文质量门。 |
+| `EDITORIAL_INTELLIGENCE_ENABLED` | `true` | 是否启用文章 Editorial Intelligence Layer。当前实现默认开启，以便生成时同步质量报告和工作台展示。 |
+| `EDITORIAL_QUALITY_GATE_ENABLED` | `true` | 是否启用标题、大纲、正文、配图和最终文章质量门。 |
+| `EDITORIAL_MAX_REPAIR_ATTEMPTS` | `2` | 单阶段最多记录或触发的自动修复次数。超过后写入 `editorial.review_required`。 |
+| `EDITORIAL_CLAIM_CHECK_ENABLED` | `true` | 是否启用 `ClaimLedger` 事实声明抽取与降调处理。 |
+| `EDITORIAL_VISION_CHECK_ENABLED` | `true` | 是否启用图片 vision 校验。结构化图、SVG、Mermaid 和 Iconify 会走轻量通过策略，真实照片和 AI 生图会检查实体、禁用元素和叙事角色。 |
+| `EDITORIAL_MIN_FINAL_SCORE` | `75` | 最终文章质量门通过分。 |
+| `EDITORIAL_PROMPT_VERSION` | `v1` | 当前 editorial prompt/schema 审计版本。 |
+| `EDITORIAL_EVAL_MODE` | `disabled` | 本地评估模式，支持 `disabled`、`sample`、`full`。 |
 | `ASSET_DERIVATIVES_ENABLED` | `false` | 是否启用素材派生格式生成预留开关。 |
 | `ASSET_STORAGE_BACKEND` | `local` | `local` 或 `tencent_cos`。 |
 | `COS_SECRET_ID` / `COS_SECRET_KEY` | `null` | 腾讯云 COS 凭证。 |
