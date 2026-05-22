@@ -69,6 +69,24 @@ class TitleQualityGate:
         if brief.topic[:4] and brief.topic[:4] not in title:
             issues.append("topic_signal_weak")
             score -= 5
+        if brief.article_style == "practical_guide" and not any(
+            word in title for word in ("方法", "步骤", "清单", "指南", "行动", "路径")
+        ):
+            issues.append("method_signal_missing")
+            suggestions.append("实用方法型标题需要明确方法、步骤、清单或行动承诺。")
+            score -= 10
+        if brief.article_style == "deep_analysis" and any(
+            word in title for word in ("彻底", "必然", "100%", "全都", "一定")
+        ):
+            issues.append("analysis_boundary_missing")
+            suggestions.append("深度分析型标题应降低绝对化表达，补充机制或边界。")
+            score -= 12
+        if brief.article_style == "story_insight" and not any(
+            word in title for word in ("我", "一次", "故事", "场景", "重新理解")
+        ):
+            issues.append("story_signal_missing")
+            suggestions.append("故事洞察型标题可以补具体场景、经历或转折。")
+            score -= 8
 
         score = _clamp(score)
         return EditorialQualityReport(
@@ -130,6 +148,24 @@ class OutlineQualityGate:
         if not journey.steps:
             issues.append("journey_missing")
             score -= 8
+        if brief.article_style == "practical_guide" and not any(
+            word in all_text for word in ("步骤", "清单", "行动")
+        ):
+            issues.append("method_missing")
+            suggestions.append("实用方法型大纲必须包含步骤、清单或行动章节。")
+            score -= 14
+        if brief.article_style == "deep_analysis" and not any(
+            word in all_text for word in ("边界", "风险", "限制")
+        ):
+            issues.append("analysis_boundary_missing")
+            suggestions.append("深度分析型大纲需要补边界、限制或风险章节。")
+            score -= 12
+        if brief.article_style == "case_review" and not any(
+            word in all_text for word in ("复盘", "教训", "可复用")
+        ):
+            issues.append("lesson_missing")
+            suggestions.append("案例复盘型大纲需要补复盘教训和可复用清单。")
+            score -= 12
 
         return EditorialQualityReport(
             stage="outline",
@@ -179,6 +215,23 @@ class BodyQualityGate:
         if not journey.closing_reflection.interaction_question:
             issues.append("journey_closing_missing")
             score -= 4
+        if brief.article_style == "practical_guide" and not any(
+            word in body_result.full_markdown for word in ("步骤", "清单", "先", "再")
+        ):
+            issues.append("method_missing")
+            suggestions.append("实用方法型正文需要补可执行步骤或清单。")
+            score -= 12
+        if brief.article_style == "story_insight" and any(
+            opening.startswith(value) for value in GENERIC_OPENINGS
+        ):
+            suggestions.append("故事洞察型必须用具体场景开篇。")
+        if brief.article_style == "light_social" and max(
+            (len(part.strip()) for part in re.split(r"\n{2,}", body_result.full_markdown)),
+            default=0,
+        ) > 220:
+            issues.append("paragraph_too_long")
+            suggestions.append("轻松口语型需要进一步拆短段落。")
+            score -= 8
 
         for report in section_reports:
             for issue in report.issue_codes:

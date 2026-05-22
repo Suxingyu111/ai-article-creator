@@ -4,6 +4,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.enums import RunStatus
+from app.services.editorial.style_presets import ArticleStylePreset
 
 VisualStrategy = Literal[
     "pexels",
@@ -27,6 +28,7 @@ class ArticleRunCreate(BaseModel):
     topic: str = Field(..., min_length=2, max_length=200)
     audience: str | None = Field(default=None, max_length=120)
     tone: str | None = Field(default=None, max_length=80)
+    article_style: ArticleStylePreset = "default"
     target_platform: str = Field(default="wechat_longform", max_length=64)
     expected_length: int = Field(default=3000, ge=500, le=10000)
     visual_preference: list[VisualStrategy] = Field(default_factory=list, max_length=16)

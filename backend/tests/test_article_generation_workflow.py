@@ -222,6 +222,109 @@ async def test_article_creation_runner_auto_mode_completes_article_without_hitl_
 
 
 @pytest.mark.asyncio
+async def test_article_creation_runner_persists_selected_style_in_brief_and_version(
+    tmp_path,
+) -> None:
+    engine = create_async_engine(
+        "sqlite+aiosqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+
+    testing_session = async_sessionmaker(engine, expire_on_commit=False)
+    user_id = new_prefixed_id("user")
+    article_id = new_prefixed_id("article")
+    run_id = new_prefixed_id("run")
+
+    async with testing_session() as session:
+        user = User(
+            id=user_id,
+            email="workflow-style@example.com",
+            password_hash="test",
+            display_name="创作者",
+            role=UserRole.user.value,
+            status=UserStatus.active.value,
+        )
+        article = Article(
+            id=article_id,
+            user_id=user_id,
+            topic="AI 如何改变个人知识管理",
+            status=ArticleStatus.generating.value,
+        )
+        run = ArticleRun(
+            id=run_id,
+            article_id=article_id,
+            user_id=user_id,
+            status=RunStatus.created.value,
+            input_json={
+                "topic": article.topic,
+                "audience": "中文自媒体读者",
+                "tone": None,
+                "article_style": "practical_guide",
+                "target_platform": "wechat_longform",
+                "expected_length": 3000,
+                "visual_preference": ["mermaid", "svg"],
+            },
+            state_json={},
+        )
+        session.add_all([user, article, run])
+        await session.flush()
+        await AuthService(session=session, settings=Settings()).initialize_plan(
+            user_id=user_id,
+            plan=PlanCode.free.value,
+        )
+        await session.commit()
+
+    async with testing_session() as session:
+        runner = ArticleCreationRunner(
+            session=session,
+            settings=Settings(
+                environment="test",
+                deepseek_api_key=None,
+                generated_assets_dir=str(tmp_path),
+                generated_assets_url_path="/generated-assets",
+            ),
+        )
+        await runner.run(run_id)
+
+    async with testing_session() as session:
+        run = await session.get(ArticleRun, run_id)
+        versions = (
+            await session.execute(
+                select(ArticleVersion).where(ArticleVersion.article_id == article_id)
+            )
+        ).scalars().all()
+        event_names = list(
+            (
+                await session.execute(
+                    select(RunEvent.event)
+                    .where(RunEvent.run_id == run_id)
+                    .order_by(RunEvent.sequence.asc())
+                )
+            ).scalars()
+        )
+
+    assert run is not None
+    assert run.status == RunStatus.completed.value
+    assert run.input_json["style_profile_snapshot"]["id"] == "practical_guide"
+    assert run.state_json["editorial_brief"]["article_style"] == "practical_guide"
+    assert run.state_json["editorial_brief"]["style_label"] == "实用方法型"
+    assert run.state_json["title_result"]["candidates"][0]["style"] in {
+        "实用方法型",
+        "实用步骤型",
+        "痛点方法型",
+    }
+    assert run.state_json["asset_plan"]["slots"][0]["style_preset"] == "实用方法型"
+    assert versions[0].content_json["editorial_style"]["id"] == "practical_guide"
+    assert versions[0].content_json["editorial_style"]["label"] == "实用方法型"
+    assert "editorial.style.resolved" in event_names
+
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_article_creation_runner_required_hitl_mode_pauses_for_title() -> None:
     engine = create_async_engine(
         "sqlite+aiosqlite://",

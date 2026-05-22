@@ -27,6 +27,7 @@ from app.schemas.article_runs import (
     ReviseAssetPlanRequest,
 )
 from app.schemas.events import RunEventRead
+from app.services.editorial.style_presets import ArticleStyleResolver, style_summary
 from app.services.membership import MembershipPolicyService
 from app.workers.article_generation import generate_article_run
 
@@ -55,7 +56,14 @@ class ArticleRunService:
             user=user,
             providers=list(payload.visual_preference),
         )
+        resolved_style = ArticleStyleResolver().resolve(
+            article_style=payload.article_style,
+            tone=payload.tone,
+        )
         input_json = payload.model_dump(mode="json")
+        input_json["article_style"] = resolved_style.profile.id
+        input_json["style_source"] = resolved_style.source
+        input_json["style_profile_snapshot"] = resolved_style.profile.model_dump(mode="json")
         input_json["membership"] = membership.model_dump(mode="json")
         input_json["plan"] = membership.plan
         input_json["membership_limits"] = {
@@ -90,6 +98,11 @@ class ArticleRunService:
             run_id=run.id,
             event="run.created",
             data={"run_id": run.id, "article_id": article.id, "status": run.status},
+        )
+        await self._append_event(
+            run_id=run.id,
+            event="editorial.style.resolved",
+            data={"run_id": run.id, **style_summary(resolved_style)},
         )
         await self._dispatch_generation(run, background_tasks=background_tasks)
         await self.session.commit()

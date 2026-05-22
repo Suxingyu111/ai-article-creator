@@ -190,6 +190,18 @@ a {
   margin-bottom: 14px;
 }
 
+.page-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  color: var(--color-muted);
+}
+
+.page-meta small {
+  font-size: 12px;
+}
+
 .workspace-grid {
   display: grid;
   grid-template-columns: 270px minmax(0, 1fr) 300px;
@@ -306,6 +318,38 @@ a {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
+}
+
+.style-option-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+}
+
+.style-option {
+  display: flex;
+  align-items: flex-start;
+  width: 100%;
+  height: auto;
+  min-height: 76px;
+  margin: 0 !important;
+  padding: 10px 12px;
+  white-space: normal;
+}
+
+.style-option .el-radio__label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  line-height: 1.35;
+  white-space: normal;
+}
+
+.style-option small {
+  color: var(--color-muted);
+  line-height: 1.45;
+  word-break: break-word;
 }
 
 .field-hint {
@@ -1223,6 +1267,7 @@ a {
   .metric-grid,
   .plan-grid,
   .form-grid,
+  .style-option-grid,
   .left-rail,
   .right-rail,
   .assistant-compare,

@@ -13,6 +13,21 @@ export type VisualStrategy =
   | 'giphy'
   | 'svg'
 export type HitlMode = 'auto' | 'required'
+export type ArticleStylePreset =
+  | 'default'
+  | 'practical_guide'
+  | 'deep_analysis'
+  | 'story_insight'
+  | 'opinion_column'
+  | 'case_review'
+  | 'light_social'
+
+export interface ResolvedArticleStyle {
+  id: ArticleStylePreset | string
+  label: string
+  version: string
+  source: 'default' | 'user_selected' | 'legacy_default' | string
+}
 
 export type ArticleRunStatus =
   | 'created'
@@ -30,6 +45,9 @@ export interface ArticleRunCreateRequest {
   topic: string
   audience?: string | null
   tone?: string | null
+  article_style?: ArticleStylePreset
+  style_source?: string
+  style_profile_snapshot?: Record<string, unknown>
   target_platform?: string
   expected_length?: number
   visual_preference?: VisualStrategy[]

@@ -46,6 +46,12 @@ from app.services.editorial.quality import (
     RepairPolicy,
     TitleQualityGate,
 )
+from app.services.editorial.style_presets import (
+    ArticleStyleProfile,
+    ArticleStyleResolver,
+    ResolvedArticleStyle,
+    style_summary,
+)
 from app.services.editorial.visuals import VisualNarrativeGate, VisualNarrativePlanner
 from app.services.images.orchestrator import VisualAssetOrchestrator
 from app.services.markdown_semantics import MarkdownSemanticParser
@@ -342,6 +348,7 @@ class ArticleCreationRunner:
         semantic_blocks = _semantic_blocks_from_run(run)
         asset_plan = _asset_plan_from_run(run)
         asset_results, placements = await self._generate_assets(run, article, asset_plan)
+        resolved_style = await self._ensure_style_context(run)
 
         composed = self.article_composer.compose(
             markdown=body_result.full_markdown,
@@ -363,6 +370,7 @@ class ArticleCreationRunner:
                 "assets": asset_results,
                 "markdown": composed.content_markdown,
                 "editorial_quality": final_editorial_report.model_dump(),
+                "editorial_style": style_summary(resolved_style),
             },
         )
         article.current_version_id = version.id
@@ -459,42 +467,19 @@ class ArticleCreationRunner:
     async def _generate_title(self, run: ArticleRun) -> TitleResult:
         model = self.settings.deepseek_model_fast
         await self._log_agent_start(run, "title_agent", model=model)
+        resolved_style = await self._ensure_style_context(run)
+        profile = resolved_style.profile
         payload = run.input_json
         topic = payload["topic"]
-        title = f"{topic}：从信息收藏到智能行动"
+        title = _fallback_title(topic=topic, profile=profile)
         fallback = {
             "brief": {
                 "topic": topic,
                 "audience": payload.get("audience"),
-                "angle": "从信息收藏转向行动闭环",
-                "tone": payload.get("tone"),
+                "angle": _fallback_angle(profile),
+                "tone": payload.get("tone") or profile.tone_profile.voice,
             },
-            "candidates": [
-                {
-                    "id": "title_1",
-                    "title": title,
-                    "style": "观点型",
-                    "reason": "突出变化和行动价值，适合中文长文开篇。",
-                    "pain_point": "信息越收藏越多，却很难转化成行动。",
-                    "suspense_hook": "为什么同样使用 AI，有人只是整理资料，有人已经开始行动？",
-                    "promise": "给读者一套把资料转成下一步行动的方法。",
-                    "clickbait_risk": "low",
-                    "attraction_score": 88,
-                    "relevance_score": 94,
-                },
-                {
-                    "id": "title_2",
-                    "title": f"停止囤积资料：用 AI 建立{topic}行动系统",
-                    "style": "行动型",
-                    "reason": "用反差引出用户痛点。",
-                    "pain_point": "收藏很多资料，但真正复盘和行动很少。",
-                    "suspense_hook": "停止囤积之后，AI 能帮你补上哪一环？",
-                    "promise": "提供从输入到复盘的行动系统设计。",
-                    "clickbait_risk": "low",
-                    "attraction_score": 84,
-                    "relevance_score": 90,
-                },
-            ],
+            "candidates": _fallback_title_candidates(topic=topic, title=title, profile=profile),
             "recommended_candidate_id": "title_1",
         }
         result = await self._complete_schema_json(
@@ -506,7 +491,8 @@ class ArticleCreationRunner:
                     "请根据下面的文章创作需求生成 2-4 个中文长文标题候选，并推荐一个最佳标题。\n"
                     f"选题：{topic}\n"
                     f"目标读者：{payload.get('audience') or '中文读者'}\n"
-                    f"语气：{payload.get('tone') or '专业但易懂'}"
+                    f"语气：{payload.get('tone') or profile.tone_profile.voice}\n"
+                    f"{resolved_style.prompt_instruction}"
                 ),
             ),
             fallback=fallback,
@@ -529,52 +515,14 @@ class ArticleCreationRunner:
     async def _generate_outline(self, run: ArticleRun, selected_title: str) -> OutlineResult:
         model = self.settings.deepseek_model_fast
         await self._log_agent_start(run, "outline_agent", model=model)
+        resolved_style = await self._ensure_style_context(run)
+        profile = resolved_style.profile
         topic = run.input_json["topic"]
         fallback = {
-            "outline": [
-                {
-                    "id": "section_1",
-                    "title": "为什么传统知识管理正在失效",
-                    "goal": "引出信息收藏与行动断层的痛点",
-                    "key_points": ["收藏越来越多", "回看越来越少", "行动闭环缺失"],
-                    "expected_words": 650,
-                    "visual_hint": "痛点对比图",
-                    "pacing": "用日常经历快速切入，再抛出核心矛盾。",
-                    "reader_emotion": "被理解、放松警惕",
-                    "example_seed": "晚上收藏十几篇文章，第二天却不知道先做什么。",
-                    "fact_need": "可引用信息过载或知识工作效率相关背景。",
-                    "image_role": "scene",
-                },
-                {
-                    "id": "section_2",
-                    "title": "AI 介入后的三层变化",
-                    "goal": "解释 AI 如何帮助筛选、组织和转化信息",
-                    "key_points": ["自动摘要", "结构化归档", "行动建议"],
-                    "expected_words": 900,
-                    "visual_hint": "三层能力图",
-                    "pacing": "从痛点转入解释，逐层拆解 AI 的具体作用。",
-                    "reader_emotion": "看到方法的清晰感",
-                    "example_seed": "把一篇长文压缩为判断、清单和下周任务。",
-                    "fact_need": "说明摘要、归档和任务拆解的边界。",
-                    "image_role": "method",
-                },
-                {
-                    "id": "section_3",
-                    "title": "从工具堆叠到行动闭环",
-                    "goal": "给出读者可以照做的实践路径",
-                    "key_points": ["输入标准化", "周期复盘", "任务追踪"],
-                    "expected_words": 900,
-                    "visual_hint": "流程图",
-                    "pacing": "给出可照做步骤，最后回到读者自己的下一步。",
-                    "reader_emotion": "愿意尝试、产生行动冲动",
-                    "example_seed": "每周五用 AI 生成三条下周行动清单。",
-                    "fact_need": "避免绝对化效率承诺，强调适用条件。",
-                    "image_role": "action",
-                },
-            ],
+            "outline": _fallback_outline(topic=topic, profile=profile),
             "summary": (
                 f"文章围绕《{selected_title}》展开，"
-                "先讲痛点，再讲能力变化，最后给出实践路径。"
+                f"按「{profile.label}」组织结构，{profile.outline_rules.pacing}"
             ),
         }
         result = await self._complete_schema_json(
@@ -587,7 +535,8 @@ class ArticleCreationRunner:
                     f"文章标题：《{selected_title}》\n"
                     f"选题：{topic}\n"
                     f"目标读者：{run.input_json.get('audience') or '中文读者'}\n"
-                    f"期望字数：{run.input_json.get('expected_length') or 3000}"
+                    f"期望字数：{run.input_json.get('expected_length') or 3000}\n"
+                    f"{resolved_style.prompt_instruction}"
                 ),
             ),
             fallback=fallback,
@@ -610,6 +559,8 @@ class ArticleCreationRunner:
     ) -> BodyResult:
         model = self.settings.deepseek_model_pro
         await self._log_agent_start(run, "body_agent", model=model)
+        resolved_style = await self._ensure_style_context(run)
+        profile = resolved_style.profile
         sections: list[BodySection] = []
         full_parts = [f"# {selected_title}\n\n"]
         for section in outline_result.outline:
@@ -622,6 +573,7 @@ class ArticleCreationRunner:
                 section.title,
                 run.input_json["topic"],
                 section.key_points,
+                profile=profile,
             )
             markdown = ""
             async for delta in self.ai.stream_text(
@@ -634,11 +586,12 @@ class ArticleCreationRunner:
                             f"文章标题：《{selected_title}》\n"
                             f"选题：{run.input_json['topic']}\n"
                             f"目标读者：{run.input_json.get('audience') or '中文读者'}\n"
-                            f"语气：{run.input_json.get('tone') or '专业但易懂'}\n"
+                            f"语气：{run.input_json.get('tone') or profile.tone_profile.voice}\n"
                             f"章节标题：{section.title}\n"
                             f"章节目标：{section.goal}\n"
                             f"关键点：{'、'.join(section.key_points)}\n"
                             f"期望字数：{section.expected_words}\n"
+                            f"{resolved_style.prompt_instruction}\n"
                             "要求使用二级标题开头，内容具体、有观点、有可操作建议，避免空泛口号。"
                         ),
                     }
@@ -693,12 +646,15 @@ class ArticleCreationRunner:
     ) -> VisualAssetPlan:
         model = self.settings.deepseek_model_fast
         await self._log_agent_start(run, "asset_analysis_agent", model=model)
+        resolved_style = await self._ensure_style_context(run)
+        profile = resolved_style.profile
         preferred_providers = _preferred_asset_providers(run)
         max_asset_slots = _max_asset_slots_for_run(run, self.settings)
         fallback_slots = _fallback_visual_slots(
             blocks=semantic_blocks,
             selected_title=selected_title,
             preferred_providers=preferred_providers,
+            profile=profile,
             max_slots=max_asset_slots,
         )
         fallback = {"slots": [slot.model_dump() for slot in fallback_slots]}
@@ -716,7 +672,8 @@ class ArticleCreationRunner:
                     f"正文：{body_result.full_markdown[:6000]}\n"
                     "可选正文段落锚点："
                     f"{_semantic_blocks_json(semantic_blocks)}\n"
-                    f"优先 provider：{preferred_providers}"
+                    f"优先 provider：{preferred_providers}\n"
+                    f"{resolved_style.prompt_instruction}"
                 ),
             ),
             fallback=fallback,
@@ -809,6 +766,7 @@ class ArticleCreationRunner:
         self,
         run: ArticleRun,
     ) -> tuple[EditorialBrief, ReaderJourneyPlan]:
+        await self._ensure_style_context(run)
         state = run.state_json or {}
         existing_brief = state.get("editorial_brief")
         existing_journey = state.get("reader_journey_plan")
@@ -831,6 +789,7 @@ class ArticleCreationRunner:
                 "asset_analysis_agent": self.settings.editorial_prompt_version,
                 "asset_generation_agent": self.settings.editorial_prompt_version,
                 "editorial_quality_gate": self.settings.editorial_prompt_version,
+                "article_style": brief.style_version,
             },
         }
         await self.events.publish(
@@ -840,6 +799,27 @@ class ArticleCreationRunner:
         )
         await self.session.flush()
         return brief, journey
+
+    async def _ensure_style_context(self, run: ArticleRun) -> ResolvedArticleStyle:
+        payload = run.input_json or {}
+        had_snapshot = isinstance(payload.get("style_profile_snapshot"), dict)
+        resolved = ArticleStyleResolver().from_payload(payload)
+        normalized_input = {
+            **payload,
+            "article_style": resolved.profile.id,
+            "style_source": resolved.source,
+            "style_profile_snapshot": resolved.profile.model_dump(mode="json"),
+        }
+        if normalized_input != payload:
+            run.input_json = normalized_input
+            await self.session.flush()
+        if not had_snapshot:
+            await self.events.publish(
+                run_id=run.id,
+                event="editorial.style.resolved",
+                data={"run_id": run.id, **style_summary(resolved)},
+            )
+        return resolved
 
     async def _check_title_quality(
         self,
@@ -1060,6 +1040,7 @@ class ArticleCreationRunner:
             agent_name=agent_name,
             version=self.settings.editorial_prompt_version,
         )
+        resolved_style = _resolved_style_for_run(run)
         audit[agent_name] = {
             "agent_name": agent_name,
             "prompt_version": prompt_version,
@@ -1071,6 +1052,8 @@ class ArticleCreationRunner:
             "temperature": temperature,
             "transport_retries": self.settings.ai_transport_max_retries,
             "semantic_retries": self.settings.ai_semantic_max_retries,
+            "article_style": resolved_style.profile.id,
+            "style_version": resolved_style.profile.version,
             "finish_reason": "completed",
         }
         run.state_json = {**state, "agent_audit": audit}
@@ -1143,6 +1126,181 @@ class ArticleCreationRunner:
         data = {"run_id": run.id, "hitl": hitl_type, "hitl_type": hitl_type, "status": run.status}
         await self.events.publish(run_id=run.id, event="hitl.required", data=data)
         await self.events.publish(run_id=run.id, event="hitl.waiting", data=data)
+
+
+def _resolved_style_for_run(run: ArticleRun) -> ResolvedArticleStyle:
+    return ArticleStyleResolver().from_payload(run.input_json or {})
+
+
+def _fallback_title(*, topic: str, profile: ArticleStyleProfile) -> str:
+    return {
+        "default": f"{topic}：从信息收藏到智能行动",
+        "practical_guide": f"{topic}实用指南：5 个步骤把收藏转成行动",
+        "deep_analysis": f"{topic}的真正变化：机制、边界与下一步判断",
+        "story_insight": f"我重新理解{topic}：从一个收藏夹场景说起",
+        "opinion_column": f"别再只谈工具了，{topic}真正改变的是行动方式",
+        "case_review": f"{topic}案例复盘：关键动作、结果与可复用清单",
+        "light_social": f"{topic}没那么复杂：先从一个小动作开始",
+    }.get(profile.id, f"{topic}：从信息收藏到智能行动")
+
+
+def _fallback_angle(profile: ArticleStyleProfile) -> str:
+    return {
+        "default": "从信息收藏转向行动闭环",
+        "practical_guide": "把抽象选题拆成可执行步骤",
+        "deep_analysis": "分析变化机制、事实边界和下一步判断",
+        "story_insight": "从具体场景进入，再提炼可复用洞察",
+        "opinion_column": "提出鲜明判断并交代边界",
+        "case_review": "用复盘结构提炼可迁移经验",
+        "light_social": "用轻松表达降低理解门槛",
+    }.get(profile.id, "从信息收藏转向行动闭环")
+
+
+def _fallback_title_candidates(
+    *,
+    topic: str,
+    title: str,
+    profile: ArticleStyleProfile,
+) -> list[dict[str, Any]]:
+    style_label = (
+        profile.title_rules.allowed_patterns[0]
+        if profile.title_rules.allowed_patterns
+        else profile.label
+    )
+    suspense_hook = (
+        profile.title_rules.required_signals[0]
+        if profile.title_rules.required_signals
+        else "如何真正行动？"
+    )
+    return [
+        {
+            "id": "title_1",
+            "title": title,
+            "style": style_label,
+            "reason": f"符合「{profile.label}」的标题要求，突出{_fallback_angle(profile)}。",
+            "pain_point": "信息越收藏越多，却很难转化成行动。",
+            "suspense_hook": suspense_hook,
+            "promise": "给读者一套可以理解并尝试的方法。",
+            "clickbait_risk": "low",
+            "attraction_score": 88,
+            "relevance_score": 94,
+        },
+        {
+            "id": "title_2",
+            "title": f"停止空泛讨论：用「{profile.label}」重新理解{topic}",
+            "style": profile.label,
+            "reason": "用反差引出读者痛点，并明确文章风格。",
+            "pain_point": "知道概念很多，但缺少适合自己的表达路径。",
+            "suspense_hook": "换一种写法后，文章会解决什么问题？",
+            "promise": "按风格给出结构、例子和行动建议。",
+            "clickbait_risk": "low",
+            "attraction_score": 84,
+            "relevance_score": 90,
+        },
+    ]
+
+
+def _fallback_outline(*, topic: str, profile: ArticleStyleProfile) -> list[dict[str, Any]]:
+    expected_words = [650, 900, 900, 550, 500]
+    outline: list[dict[str, Any]] = []
+    for index, role in enumerate(profile.outline_rules.preferred_structure[:5], start=1):
+        key_points = _key_points_for_style_role(profile=profile, role=role)
+        outline.append(
+            {
+                "id": f"section_{index}",
+                "title": _section_title_for_style_role(topic=topic, profile=profile, role=role),
+                "goal": f"完成「{profile.label}」中的{role}任务。",
+                "key_points": key_points,
+                "expected_words": expected_words[index - 1],
+                "visual_hint": _visual_hint_for_style(profile),
+                "pacing": profile.outline_rules.pacing,
+                "reader_emotion": _reader_emotion_for_style(profile),
+                "example_seed": profile.outline_rules.example_requirement,
+                "fact_need": profile.body_rules.evidence_rule,
+                "image_role": profile.visual_rules.preferred_visual_roles[0]
+                if profile.visual_rules.preferred_visual_roles
+                else "structure",
+            }
+        )
+    return outline
+
+
+def _section_title_for_style_role(
+    *,
+    topic: str,
+    profile: ArticleStyleProfile,
+    role: str,
+) -> str:
+    if profile.id == "practical_guide":
+        return {
+            "问题": f"为什么你在{topic}上总是卡住",
+            "原则": "先建立一个能执行的小原则",
+            "步骤": "把想法落成行动的 5 个步骤",
+            "示例": "把这套方法放进一天的真实场景",
+            "行动清单": "今天就能开始的行动清单",
+        }.get(role, role)
+    if profile.id == "deep_analysis":
+        return {
+            "现象": f"{topic}正在发生什么变化",
+            "机制": "真正起作用的机制是什么",
+            "影响": "它会影响哪些人和哪些流程",
+            "边界": "它不能解决什么问题",
+            "判断": "下一步应该如何判断",
+        }.get(role, role)
+    if profile.id == "story_insight":
+        return {
+            "具体场景": "从一个熟悉的收藏夹场景说起",
+            "真实困扰": "真正困扰人的不是工具不够",
+            "关键变化": f"{topic}改变的是下一步行动",
+            "可复用方法": "把洞察变成一个轻方法",
+            "回到读者": "回到你今天能做的一件事",
+        }.get(role, role)
+    if profile.id == "case_review":
+        return {
+            "案例背景": "先把案例背景说清楚",
+            "关键动作": "真正推动变化的几个动作",
+            "结果反馈": "结果如何看，不能只看表面",
+            "成败原因": "这次复盘里最值得记住的原因",
+            "可复用清单": "可以迁移到自己的清单",
+        }.get(role, role)
+    return f"{role}：{topic}中的关键一层"
+
+
+def _key_points_for_style_role(*, profile: ArticleStyleProfile, role: str) -> list[str]:
+    if profile.id == "practical_guide":
+        return [role, "具体步骤", "读者可执行动作"]
+    if profile.id == "deep_analysis":
+        return [role, "事实边界", "审慎判断"]
+    if profile.id == "story_insight":
+        return [role, "具体场景", "可复用洞察"]
+    if profile.id == "opinion_column":
+        return [role, "核心论据", "边界说明"]
+    if profile.id == "case_review":
+        return [role, "案例动作", "复盘教训"]
+    if profile.id == "light_social":
+        return [role, "短段落", "轻量建议"]
+    return [role, "具体例子", "行动建议"]
+
+
+def _visual_hint_for_style(profile: ArticleStyleProfile) -> str:
+    visual_type = (
+        profile.visual_rules.preferred_visual_types[0]
+        if profile.visual_rules.preferred_visual_types
+        else "concept_svg"
+    )
+    return f"{profile.label}配图，优先使用 {visual_type}"
+
+
+def _reader_emotion_for_style(profile: ArticleStyleProfile) -> str:
+    return {
+        "default": "被理解，并看到行动路径",
+        "practical_guide": "清楚、可执行、愿意马上试",
+        "deep_analysis": "获得可信判断和边界感",
+        "story_insight": "被代入、产生共鸣",
+        "opinion_column": "被观点激发，但看到边界",
+        "case_review": "看懂案例，也知道如何迁移",
+        "light_social": "轻松理解，没有压力",
+    }.get(profile.id, "被理解，并看到行动路径")
 
 
 def _schema_messages(schema: type[BaseModel], task: str) -> list[dict[str, str]]:
@@ -1355,7 +1513,12 @@ def _fallback_visual_slot(
     block: MarkdownSemanticBlock,
     selected_title: str,
     preferred_provider: str,
+    profile: ArticleStyleProfile | None = None,
 ) -> VisualSlotPlan:
+    profile = profile or ArticleStyleResolver().resolve(
+        article_style="default",
+        tone=None,
+    ).profile
     query = _search_query_for_block(selected_title=selected_title, block=block)
     provider_preference = [preferred_provider]
     meme_provider = preferred_provider in _MEME_PROVIDERS
@@ -1412,7 +1575,8 @@ def _fallback_visual_slot(
         must_avoid=must_avoid,
         match_threshold=70,
         priority=1,
-        intent_tags=intent_tags,
+        intent_tags=[*intent_tags, *profile.visual_rules.preferred_visual_roles[:2]],
+        style_preset=profile.label,
         provider_constraints=provider_constraints,
     )
 
@@ -1422,8 +1586,13 @@ def _fallback_visual_slots(
     blocks: list[MarkdownSemanticBlock],
     selected_title: str,
     preferred_providers: list[str],
+    profile: ArticleStyleProfile | None = None,
     max_slots: int = 6,
 ) -> list[VisualSlotPlan]:
+    profile = profile or ArticleStyleResolver().resolve(
+        article_style="default",
+        tone=None,
+    ).profile
     visual_blocks = [
         block
         for block in blocks
@@ -1438,6 +1607,7 @@ def _fallback_visual_slots(
                 block=block,
                 selected_title=selected_title,
                 preferred_provider=provider,
+                profile=profile,
             )
         )
     return slots
@@ -1646,8 +1816,38 @@ def _agent_index(agent_name: str) -> int:
     return order.get(agent_name, 0)
 
 
-def _fallback_section_markdown(title: str, topic: str, key_points: list[str]) -> str:
+def _fallback_section_markdown(
+    title: str,
+    topic: str,
+    key_points: list[str],
+    *,
+    profile: ArticleStyleProfile,
+) -> str:
     points = "、".join(key_points)
+    if profile.id == "practical_guide":
+        return (
+            f"## {title}\n\n"
+            f"围绕「{topic}」，这一节先把问题拆成可以执行的动作。"
+            f"关键点是 {points}，不要停在概念解释，而要让读者知道下一步做什么。\n\n"
+            "可以先列出一个最小步骤：选一个资料入口，提炼一句判断，再写下明天能完成的小任务。"
+            "当方法足够轻，知识管理才会从收藏变成行动。\n"
+        )
+    if profile.id == "deep_analysis":
+        return (
+            f"## {title}\n\n"
+            f"讨论「{topic}」时，不能只说趋势。更重要的是区分现象、机制和边界。"
+            f"这一节围绕 {points} 展开，尽量把事实、推断和建议分开表达。\n\n"
+            "如果缺少可靠来源，就不应该给出绝对数字或强因果结论。更稳妥的写法，是说明适用条件、"
+            "潜在风险和下一步可以观察的信号。\n"
+        )
+    if profile.id == "story_insight":
+        return (
+            f"## {title}\n\n"
+            f"你可能也遇到过这样的时刻：明明已经收藏了很多关于「{topic}」的内容，"
+            "真正要行动时却不知道从哪一步开始。这个细节比宏大判断更接近问题本身。\n\n"
+            f"回到 {points}，真正值得记住的不是又多了一个工具，而是我们开始把一个小场景"
+            "变成一个可复用的行动提醒。\n"
+        )
     return (
         f"## {title}\n\n"
         f"围绕「{topic}」，这一部分先把问题放到真实创作场景里看。"

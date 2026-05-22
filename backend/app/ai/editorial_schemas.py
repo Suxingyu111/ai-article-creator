@@ -23,10 +23,14 @@ class EditorialBrief(BaseModel):
     tone: str
     target_platform: str
     expected_length: int
+    article_style: str = "default"
+    style_label: str = "默认智能风格"
+    style_version: str = "style_v1"
     reader_pain_points: list[str] = Field(default_factory=list)
     reader_motivations: list[str] = Field(default_factory=list)
     content_promise: str
     authenticity_guidelines: list[str] = Field(default_factory=list)
+    style_guidelines: list[str] = Field(default_factory=list)
 
 
 class OpeningHook(BaseModel):

@@ -10,6 +10,7 @@ import AssetStrategyPanel from '../components/AssetStrategyPanel.vue'
 import EditorialQualityPanel from '../components/EditorialQualityPanel.vue'
 import QuotaPanel from '../components/QuotaPanel.vue'
 import StatusPill from '../components/StatusPill.vue'
+import { articleStyleLabel } from '../config/articleStyles'
 import AppShell from '../layouts/AppShell.vue'
 import { useArticleRunsStore } from '../stores/articleRuns'
 import type { ArticleRunDetail, OutlineItem } from '../types/articleRuns'
@@ -48,6 +49,14 @@ const canConfirmAssetPlan = computed(
   () => run.value?.status === 'waiting_asset_plan' && assetPlanSlots.value.length > 0,
 )
 const pageTitle = computed(() => run.value?.topic ?? '创作任务')
+const styleLabel = computed(
+  () =>
+    store.resolvedArticleStyle?.label ??
+    articleStyleLabel(run.value?.input.article_style ?? 'default'),
+)
+const styleVersion = computed(
+  () => store.resolvedArticleStyle?.version ?? String(run.value?.input.style_profile_snapshot?.version ?? 'style_v1'),
+)
 const isHitlRequired = computed(() => run.value?.input.hitl_mode === 'required')
 const titleModeLabel = computed(() => (isHitlRequired.value ? 'Human-in-the-loop' : '自动确认'))
 const outlineModeLabel = computed(() => {
@@ -183,6 +192,10 @@ async function reviseAssetPlan() {
       <div>
         <p class="eyebrow">Creation Workspace</p>
         <h2>{{ pageTitle }}</h2>
+        <div class="page-meta">
+          <el-tag effect="plain">{{ styleLabel }}</el-tag>
+          <small>{{ styleVersion }}</small>
+        </div>
       </div>
       <div class="page-actions">
         <StatusPill v-if="run" :status="run.status" />

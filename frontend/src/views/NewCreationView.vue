@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { MagicStick } from '@element-plus/icons-vue'
 
+import { articleStyleOptions } from '../config/articleStyles'
 import AppShell from '../layouts/AppShell.vue'
 import QuotaPanel from '../components/QuotaPanel.vue'
 import { useArticleRunsStore } from '../stores/articleRuns'
@@ -18,6 +19,7 @@ const form = reactive<ArticleRunCreateRequest>({
   topic: 'AI 如何改变个人知识管理',
   audience: '中文自媒体读者',
   tone: '专业但易懂',
+  article_style: 'default',
   target_platform: 'wechat_longform',
   expected_length: 3000,
   visual_preference: ['pexels', 'mermaid', 'iconify', 'svg'],
@@ -91,10 +93,24 @@ async function submit() {
             <el-form-item label="目标读者">
               <el-input v-model="form.audience" />
             </el-form-item>
-            <el-form-item label="语气">
+            <el-form-item label="自定义语气补充">
               <el-input v-model="form.tone" />
             </el-form-item>
           </div>
+          <el-form-item label="文章风格">
+            <el-radio-group v-model="form.article_style" class="style-option-grid">
+              <el-radio
+                v-for="option in articleStyleOptions"
+                :key="option.value"
+                :value="option.value"
+                class="style-option"
+                border
+              >
+                <strong>{{ option.label }}</strong>
+                <small>{{ option.description }}</small>
+              </el-radio>
+            </el-radio-group>
+          </el-form-item>
           <div class="form-grid">
             <el-form-item label="发布平台">
               <el-select v-model="form.target_platform">

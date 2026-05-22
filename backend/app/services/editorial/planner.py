@@ -9,6 +9,7 @@ from app.ai.editorial_schemas import (
     ReaderJourneyPlan,
     ReaderJourneyStep,
 )
+from app.services.editorial.style_presets import ArticleStyleResolver
 
 
 class EditorialPlanner:
@@ -18,6 +19,8 @@ class EditorialPlanner:
         tone = str(payload.get("tone") or "亲切自然").strip()
         target_platform = str(payload.get("target_platform") or "wechat_longform").strip()
         expected_length = _positive_int(payload.get("expected_length"), default=3000)
+        resolved_style = ArticleStyleResolver().from_payload(payload)
+        profile = resolved_style.profile
         pain_points = _pain_points_for(topic=topic, audience=audience)
         motivations = _motivations_for(topic=topic, audience=audience)
         return EditorialBrief(
@@ -26,6 +29,9 @@ class EditorialPlanner:
             tone=tone,
             target_platform=target_platform,
             expected_length=expected_length,
+            article_style=profile.id,
+            style_label=profile.label,
+            style_version=profile.version,
             reader_pain_points=pain_points,
             reader_motivations=motivations,
             content_promise=_content_promise(topic=topic, pain_points=pain_points),
@@ -34,6 +40,10 @@ class EditorialPlanner:
                 "每个判断尽量配一个具体例子或动作。",
                 "避免无法兑现的绝对化承诺。",
                 "段落保持短小，适合移动端扫读。",
+            ],
+            style_guidelines=[
+                resolved_style.prompt_instruction,
+                *profile.quality_rules.repair_hints,
             ],
         )
 

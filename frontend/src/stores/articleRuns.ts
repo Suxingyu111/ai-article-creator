@@ -18,6 +18,7 @@ import type {
   ResumeOutlineRequest,
   ResumeAssetPlanRequest,
   ResumeTitleRequest,
+  ResolvedArticleStyle,
   TitleCandidate,
   VisualAssetPlanSlot,
 } from '../types/articleRuns'
@@ -36,6 +37,7 @@ interface ArticleRunState {
   generatedAssets: Array<Record<string, unknown>>
   assetPlanSlots: VisualAssetPlanSlot[]
   editorialQualityEvents: ArticleRunEvent[]
+  resolvedArticleStyle: ResolvedArticleStyle | null
 }
 
 export const useArticleRunsStore = defineStore('articleRuns', {
@@ -53,6 +55,7 @@ export const useArticleRunsStore = defineStore('articleRuns', {
     generatedAssets: [],
     assetPlanSlots: [],
     editorialQualityEvents: [],
+    resolvedArticleStyle: null,
   }),
 
   actions: {
@@ -165,6 +168,7 @@ export const useArticleRunsStore = defineStore('articleRuns', {
       this.generatedAssets = []
       this.assetPlanSlots = []
       this.editorialQualityEvents = []
+      this.resolvedArticleStyle = null
 
       const source = new EventSource(articleRunEventsUrl(runId), { withCredentials: true })
       const handleMessage = (message: MessageEvent) => {
@@ -233,6 +237,7 @@ export const useArticleRunsStore = defineStore('articleRuns', {
         'asset.slot.skipped',
         'asset.all_completed',
         'article.version.created',
+        'editorial.style.resolved',
         'editorial.brief.created',
         'editorial.title.checked',
         'editorial.outline.checked',
@@ -270,6 +275,9 @@ export const useArticleRunsStore = defineStore('articleRuns', {
     applyRunEvent(event: ArticleRunEvent) {
       if (isEditorialQualityEvent(event)) {
         this.editorialQualityEvents = upsertEvent(this.editorialQualityEvents, event)
+      }
+      if (event.event === 'editorial.style.resolved') {
+        this.resolvedArticleStyle = normalizeResolvedArticleStyle(event)
       }
       if (event.event === 'run.status.changed') {
         const nextStatus = event.data.to_status
@@ -375,6 +383,35 @@ function isTerminalEvent(event: ArticleRunEvent) {
 
 function isEditorialQualityEvent(event: ArticleRunEvent) {
   return event.event.startsWith('editorial.') || event.event === 'asset.vision.checked'
+}
+
+function normalizeResolvedArticleStyle(event: ArticleRunEvent): ResolvedArticleStyle {
+  return {
+    id:
+      typeof event.data.id === 'string'
+        ? event.data.id
+        : typeof event.data.article_style === 'string'
+          ? event.data.article_style
+          : 'default',
+    label:
+      typeof event.data.label === 'string'
+        ? event.data.label
+        : typeof event.data.style_label === 'string'
+          ? event.data.style_label
+          : '默认智能风格',
+    version:
+      typeof event.data.version === 'string'
+        ? event.data.version
+        : typeof event.data.style_version === 'string'
+          ? event.data.style_version
+          : 'style_v1',
+    source:
+      typeof event.data.source === 'string'
+        ? event.data.source
+        : typeof event.data.style_source === 'string'
+          ? event.data.style_source
+          : 'legacy_default',
+  }
 }
 
 function upsertEvent(events: ArticleRunEvent[], event: ArticleRunEvent) {

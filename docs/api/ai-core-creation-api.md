@@ -19,6 +19,7 @@
 
 本接口在原有创建 `articles`、`article_runs`、扣减 `article_generation` 配额、写入 `run.created` 的基础上，新增异步生成任务派发能力。请求体支持 `hitl_mode` 与 `asset_plan_review`：
 
+- `article_style`：文章风格预设，默认 `default`。用户可以选择 `practical_guide`、`deep_analysis`、`story_insight`、`opinion_column`、`case_review` 或 `light_social`，系统会把风格解析为 `style_profile_snapshot`，并贯穿标题、大纲、正文、配图分析、质量门和最终版本 metadata。
 - `auto`：标题和大纲由系统自动选择/确认，worker 会串行执行标题、大纲、正文、配图分析、配图生成和文章版本落库。
 - `required`：标题和大纲都需要用户确认，worker 会分别停在 `waiting_title` 与 `waiting_outline`。
 - `asset_plan_review=false`：默认行为，配图计划生成后立即进入素材生成。
@@ -59,11 +60,20 @@ TypeScript 类型建议：
 
 ```ts
 type HitlMode = "auto" | "required";
+type ArticleStylePreset =
+  | "default"
+  | "practical_guide"
+  | "deep_analysis"
+  | "story_insight"
+  | "opinion_column"
+  | "case_review"
+  | "light_social";
 
 interface ArticleRunCreateRequest {
   topic: string;
   audience?: string | null;
   tone?: string | null;
+  article_style?: ArticleStylePreset;
   target_platform?: string;
   expected_length?: number;
   visual_preference?: Array<
@@ -77,6 +87,60 @@ interface ArticleRunCreateRequest {
   asset_plan_review?: boolean;
 }
 ```
+
+请求示例：
+
+```json
+{
+  "topic": "AI 如何改变个人知识管理",
+  "audience": "中文自媒体读者",
+  "tone": null,
+  "article_style": "practical_guide",
+  "target_platform": "wechat_longform",
+  "expected_length": 3000,
+  "visual_preference": ["mermaid", "svg"],
+  "hitl_mode": "auto",
+  "asset_plan_review": false
+}
+```
+
+创建成功后，`GET /api/articles/runs/{run_id}` 的 `input` 会包含：
+
+```json
+{
+  "article_style": "practical_guide",
+  "style_source": "user_selected",
+  "style_profile_snapshot": {
+    "id": "practical_guide",
+    "version": "style_v1",
+    "label": "实用方法型"
+  }
+}
+```
+
+新增 SSE 事件：
+
+```text
+editorial.style.resolved
+```
+
+典型事件数据：
+
+```json
+{
+  "run_id": "run_123",
+  "id": "practical_guide",
+  "article_style": "practical_guide",
+  "version": "style_v1",
+  "style_version": "style_v1",
+  "label": "实用方法型",
+  "style_label": "实用方法型",
+  "source": "user_selected",
+  "style_source": "user_selected"
+}
+```
+
+最终 `ArticleVersion.content_json.editorial_style` 会保存本次文章版本使用的风格摘要，便于编辑器展示、历史追踪和后续多风格版本对比。
 
 ## Human-in-the-loop 确认接口
 

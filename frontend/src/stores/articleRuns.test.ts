@@ -39,6 +39,29 @@ describe('articleRuns store', () => {
       'asset.vision.checked',
     ])
   })
+
+  it('records resolved article style events for workspace display', () => {
+    const store = useArticleRunsStore()
+
+    store.applyRunEvent(
+      createEvent('editorial.style.resolved', {
+        article_style: 'practical_guide',
+        style_label: '实用方法型',
+        style_version: 'style_v1',
+        style_source: 'user_selected',
+      }),
+    )
+
+    expect(store.resolvedArticleStyle).toEqual({
+      id: 'practical_guide',
+      label: '实用方法型',
+      version: 'style_v1',
+      source: 'user_selected',
+    })
+    expect(store.editorialQualityEvents.map((event) => event.event)).toContain(
+      'editorial.style.resolved',
+    )
+  })
 })
 
 function createEvent(event: string, data: Record<string, unknown>): ArticleRunEvent {

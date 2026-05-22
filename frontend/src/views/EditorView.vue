@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import { Download, DocumentCopy, FolderOpened } from '@element-plus/icons-vue'
 import ArticleEditorPane from '../components/ArticleEditorPane.vue'
 import AssetStrategyPanel from '../components/AssetStrategyPanel.vue'
+import { articleStyleLabel } from '../config/articleStyles'
 import AppShell from '../layouts/AppShell.vue'
 import { getArticle, listArticleAssets, reviseAsset } from '../api/articles'
 import type { ArticleAsset, ArticleDetail } from '../types/articles'
@@ -16,6 +17,20 @@ const assets = ref<ArticleAsset[]>([])
 const isLoading = ref(false)
 const articleId = computed(() => String(route.params.articleId ?? ''))
 const markdown = computed(() => article.value?.current_version?.content_markdown ?? '')
+const editorialStyle = computed(() => {
+  const value = article.value?.current_version?.content_json?.editorial_style
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const style = value as Record<string, unknown>
+    return {
+      label:
+        typeof style.label === 'string'
+          ? style.label
+          : articleStyleLabel(typeof style.id === 'string' ? style.id : 'default'),
+      version: typeof style.version === 'string' ? style.version : 'style_v1',
+    }
+  }
+  return null
+})
 const exportBaseName = computed(() =>
   safeFilename(article.value?.title || article.value?.topic || 'article'),
 )
@@ -299,6 +314,10 @@ function safeFilename(value: string) {
       <div>
         <p class="eyebrow">Final Editor</p>
         <h2>{{ article?.title || article?.topic || '文章编辑' }}</h2>
+        <div v-if="editorialStyle" class="page-meta">
+          <el-tag effect="plain">{{ editorialStyle.label }}</el-tag>
+          <small>{{ editorialStyle.version }}</small>
+        </div>
       </div>
       <div class="page-actions">
         <el-button :icon="DocumentCopy" data-test="copy-rich-text" @click="handleCopyRichText">

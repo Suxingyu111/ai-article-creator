@@ -35,6 +35,7 @@ def create_run_payload() -> dict:
         "topic": "AI 如何改变个人知识管理",
         "audience": "中文自媒体读者",
         "tone": "专业但易懂",
+        "article_style": "default",
         "target_platform": "wechat_longform",
         "expected_length": 3000,
         "visual_preference": ["pexels", "mermaid", "iconify"],
@@ -88,6 +89,10 @@ async def test_create_article_run_persists_run_and_emits_initial_event(client):
     assert detail["article_id"] == payload["article_id"]
     assert detail["topic"] == "AI 如何改变个人知识管理"
     assert detail["status"] == "created"
+    assert detail["input"]["article_style"] == "default"
+    assert detail["input"]["style_source"] == "default"
+    assert detail["input"]["style_profile_snapshot"]["id"] == "default"
+    assert detail["input"]["style_profile_snapshot"]["version"] == "style_v1"
     assert detail["input"]["expected_length"] == 3000
     assert detail["selected_title"] is None
     assert detail["approved_outline"] is None
@@ -96,7 +101,51 @@ async def test_create_article_run_persists_run_and_emits_initial_event(client):
     assert events_response.status_code == 200
     assert events_response.headers["content-type"].startswith("text/event-stream")
     assert "event: run.created" in events_response.text
+    assert "event: editorial.style.resolved" in events_response.text
     assert f'"run_id": "{payload["run_id"]}"' in events_response.text
+
+
+@pytest.mark.asyncio
+async def test_create_article_run_accepts_selected_article_style(client):
+    csrf_token = await register_and_get_csrf(client)
+    payload = {
+        **create_run_payload(),
+        "article_style": "practical_guide",
+        "tone": None,
+    }
+
+    response = await client.post(
+        "/api/articles/runs",
+        json=payload,
+        headers={"X-CSRF-Token": csrf_token},
+    )
+
+    assert response.status_code == 201
+    run_id = response.json()["run_id"]
+
+    detail_response = await client.get(f"/api/articles/runs/{run_id}")
+    assert detail_response.status_code == 200
+    detail = detail_response.json()
+    assert detail["input"]["article_style"] == "practical_guide"
+    assert detail["input"]["style_source"] == "user_selected"
+    assert detail["input"]["style_profile_snapshot"]["label"] == "实用方法型"
+
+
+@pytest.mark.asyncio
+async def test_create_article_run_rejects_unknown_article_style(client):
+    csrf_token = await register_and_get_csrf(client)
+    payload = {
+        **create_run_payload(),
+        "article_style": "unknown_style",
+    }
+
+    response = await client.post(
+        "/api/articles/runs",
+        json=payload,
+        headers={"X-CSRF-Token": csrf_token},
+    )
+
+    assert response.status_code == 422
 
 
 @pytest.mark.asyncio

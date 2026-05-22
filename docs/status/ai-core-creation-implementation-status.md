@@ -73,9 +73,13 @@
 - `backend/app/services/run_events.py`
 - `backend/app/services/article_runs.py`
 - `backend/app/services/articles.py`
+- `backend/app/services/editorial/style_presets.py`
+- `backend/app/services/editorial/planner.py`
+- `backend/app/services/editorial/quality.py`
 - `backend/app/api/routes/article_runs.py`
 - `backend/app/api/routes/articles.py`
 - `backend/app/schemas/articles.py`
+- `backend/app/schemas/article_runs.py`
 - `backend/app/core/config.py`
 
 ### 前端
@@ -84,7 +88,9 @@
 - `frontend/src/types/articles.ts`
 - `frontend/src/api/articleRuns.ts`
 - `frontend/src/stores/articleRuns.ts`
+- `frontend/src/config/articleStyles.ts`
 - `frontend/src/views/ArticleLibraryView.vue`
+- `frontend/src/views/NewCreationView.vue`
 - `frontend/src/views/WorkspaceView.vue`
 - `frontend/src/views/EditorView.vue`
 - `frontend/src/components/AgentTimeline.vue`
@@ -301,10 +307,25 @@
   - 复测最终落库并上传 COS 的 provider 分布为 `pexels=1`、`mermaid=1`、`iconify=1`、`unsplash=1`、`pixabay=1`、`openverse=1`、`svg=7`，共 13 张最终素材，所有素材 `metadata.storage.backend=tencent_cos`。
   - 原本会命中表情包的四个强制覆盖槽 `asset_slot_10_local_meme_template`、`asset_slot_11_imgflip`、`asset_slot_12_giphy`、`asset_slot_13_bing_meme` 均选择 `svg`，事件里记录对应 provider 的 `meme_intent_missing`，并且四张最终素材均为 `persistence_status=ai_svg_generated`、`generation_mode=ai_svg`。
   - 浏览器编辑器复核检测到 26 个图片节点（正文图片与素材面板重复展示），所有图片 `naturalWidth/naturalHeight > 0`，正文中不再出现“本地精选表情包”占位标签；复测截图保存在 `/tmp/aiac-meme-quality-fix-wal/screenshots/editor-final-viewport.png`。
+- 2026-05-22 文章风格预设生成实现补充：
+  - 根据 `docs/design/article-style-preset-generation-design.md` 的首期 `Approved` 范围完成文章风格预设能力；用户输入选题后可选择风格，不选择时默认使用 `default`，创建任务后标题、大纲、正文、配图叙事和质量门都会读取同一份风格快照。
+  - 新增 `ArticleStylePreset` 与 `ArticleStyleResolver`，首批支持 `default`、`practical_guide`、`deep_analysis`、`story_insight`、`opinion_column`、`case_review`、`light_social` 七种风格；解析结果包含 `style_v1` 版本、来源、标题规则、大纲规则、正文规则、配图规则和质量规则。
+  - `POST /api/articles/runs` 请求体新增 `article_style`，后端会把解析后的 `article_style`、`style_source` 和 `style_profile_snapshot` 写入 `ArticleRun.input_json`，并在创建后追加 `editorial.style.resolved` 事件。
+  - `EditorialBrief`、5 个智能体 runner fallback、schema prompt 注入、agent audit、配图槽 `style_preset` 和最终 `ArticleVersion.content_json.editorial_style` 已接入同一风格上下文，避免标题是一个风格、正文和配图又退回默认风格。
+  - 标题、大纲和正文质量门新增风格感知规则，例如实用方法型强调步骤和行动清单，深度分析型限制绝对化表达，故事洞察型要求场景开场，轻松口语型限制超长段落。
+  - 前端新建页新增“文章风格”单选卡片，并把原“语气”调整为“自定义语气补充”；工作台和编辑器顶部展示风格标签与 `style_v1`，Store 会消费 `editorial.style.resolved` 事件用于实时回显。
+  - API 文档 `docs/api/ai-core-creation-api.md` 已同步新增 `article_style` 请求字段、前端 TypeScript 类型建议、`editorial.style.resolved` SSE 事件和最终版本 `editorial_style` 响应说明。
+  - 新增/更新后端测试覆盖风格解析、默认风格、非法风格拒绝、创建任务持久化、SSE 事件和 workflow 最终版本风格落库；新增/更新前端测试覆盖创建请求携带风格和 Store 记录风格事件。
+  - 已执行目标验证：`backend/.venv/bin/python -m pytest backend/tests/test_article_style_presets.py backend/tests/test_article_runs.py::test_create_article_run_persists_run_and_emits_initial_event backend/tests/test_article_runs.py::test_create_article_run_accepts_selected_article_style backend/tests/test_article_runs.py::test_create_article_run_rejects_unknown_article_style backend/tests/test_article_generation_workflow.py::test_article_creation_runner_persists_selected_style_in_brief_and_version`（6 passed），`npm run test:unit -- src/api/articleRuns.test.ts src/stores/articleRuns.test.ts`（6 个前端用例通过）。
+  - 已执行完整回归：`backend/.venv/bin/ruff check backend/app backend/tests`（All checks passed）、`backend/.venv/bin/python -m pytest`（94 passed）、`npm run test:unit`（31 passed）、`npm run build`（通过）。
+  - 浏览器最终验收使用隔离 SQLite 后端、`ARTICLE_GENERATION_DISPATCH_MODE=local`、`ASSET_PROVIDER_MOCK_MODE=true`、本地生成素材目录和 Vite 前端完成注册、新建任务、选择“实用方法型”、自动生成完整文章、工作台检查风格标签、进入编辑器和页面内 API 校验。
+  - 浏览器验收任务 `run_3b0876d54581460d9b813bac9dc592e4` 已完成，文章 `article_f69b12126e60447c8676859625328c0a` 的 `ArticleRun.input.article_style=practical_guide`、`style_source=user_selected`、`style_profile_snapshot.id=practical_guide`，最终版本 `content_json.editorial_style.id=practical_guide`，页面校验失败项为空。
+  - 验收截图保存在 `output/playwright/article-style-presets/`：`01-new-run-style-options.png`、`02-workspace-style-completed.png`、`03-editor-style-metadata.png`。
 
 ## 已知限制
 
 - 当前已接入 Pexels、Unsplash、Pixabay、Openverse、Nano Banana、OpenAI Images、Mermaid、Iconify、本地表情包模板、Imgflip、GIPHY、Bing 表情包、SVG 概念图 provider、策略选择器和本地/COS storage 抽象；真实第三方 provider 在生产环境仍需要配置对应凭证或运行时依赖。
+- 文章风格预设当前为单选首期能力；同一选题一次性生成多个风格版本属于二期扩展，需要在版本分组、额度扣减和批量任务编排确认后再实现。
 - 当前图片压缩和过期素材清理任务尚未实现。
 - 当前结构化智能体已支持 schema 语义重试；正文流式输出仍主要依赖模型直接生成 Markdown，尚未做正文级语义重写。
 - SSE 实时模式当前基于数据库轮询，尚未升级为 Redis Stream 阻塞订阅。
