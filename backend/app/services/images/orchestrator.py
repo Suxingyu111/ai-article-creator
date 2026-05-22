@@ -540,6 +540,7 @@ class VisualAssetOrchestrator:
                 "visual_type": slot.visual_type,
                 "visual_intent": slot.visual_intent,
                 "paragraph_excerpt": slot.paragraph_excerpt,
+                "style_preset": slot.style_preset,
             },
             "strategy": {
                 "selected_provider": payload.provider,

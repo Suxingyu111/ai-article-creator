@@ -317,6 +317,9 @@ async def test_article_creation_runner_persists_selected_style_in_brief_and_vers
                 select(ArticleVersion).where(ArticleVersion.article_id == article_id)
             )
         ).scalars().all()
+        assets = (
+            await session.execute(select(Asset).where(Asset.run_id == run_id))
+        ).scalars().all()
         event_names = list(
             (
                 await session.execute(
@@ -338,6 +341,8 @@ async def test_article_creation_runner_persists_selected_style_in_brief_and_vers
         "痛点方法型",
     }
     assert run.state_json["asset_plan"]["slots"][0]["style_preset"] == "实用方法型"
+    assert assets
+    assert assets[0].metadata_json["slot"]["style_preset"] == "实用方法型"
     assert versions[0].content_json["editorial_style"]["id"] == "practical_guide"
     assert versions[0].content_json["editorial_style"]["label"] == "实用方法型"
     assert "editorial.style.resolved" in event_names

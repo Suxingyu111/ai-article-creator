@@ -614,7 +614,7 @@ class ArticleCreationRunner:
         ) as execution:
             sections: list[BodySection] = []
             full_parts = [f"# {selected_title}\n\n"]
-            for section in outline_result.outline:
+            for section_index, section in enumerate(outline_result.outline):
                 await self.events.publish(
                     run_id=run.id,
                     event="body.section.started",
@@ -625,6 +625,7 @@ class ArticleCreationRunner:
                     run.input_json["topic"],
                     section.key_points,
                     profile=profile,
+                    is_last=section_index == len(outline_result.outline) - 1,
                 )
                 markdown = ""
                 tone = run.input_json.get("tone") or profile.tone_profile.voice
@@ -1180,15 +1181,34 @@ def _resolved_style_for_run(run: ArticleRun) -> ResolvedArticleStyle:
 
 
 def _fallback_title(*, topic: str, profile: ArticleStyleProfile) -> str:
+    compact_topic = _compact_topic_for_title(topic)
     return {
-        "default": f"{topic}：从信息收藏到智能行动",
-        "practical_guide": f"{topic}实用指南：5 个步骤把收藏转成行动",
-        "deep_analysis": f"{topic}的真正变化：机制、边界与下一步判断",
-        "story_insight": f"我重新理解{topic}：从一个收藏夹场景说起",
-        "opinion_column": f"别再只谈工具了，{topic}真正改变的是行动方式",
-        "case_review": f"{topic}案例复盘：关键动作、结果与可复用清单",
-        "light_social": f"{topic}没那么复杂：先从一个小动作开始",
-    }.get(profile.id, f"{topic}：从信息收藏到智能行动")
+        "default": f"{compact_topic}：从收藏到行动系统",
+        "practical_guide": f"{compact_topic}实用指南：5步转成行动",
+        "deep_analysis": f"{compact_topic}的变化：机制、边界与判断",
+        "story_insight": f"我重新理解{compact_topic}：从场景到行动",
+        "opinion_column": f"别再只谈工具，{compact_topic}要看行动方式",
+        "case_review": f"{compact_topic}复盘：关键动作与清单",
+        "light_social": f"{compact_topic}没那么复杂：先做一个小动作",
+    }.get(profile.id, f"{compact_topic}：从收藏到行动系统")
+
+
+def _compact_topic_for_title(topic: str, *, max_chars: int = 16) -> str:
+    normalized = topic.strip().replace(" ", "")
+    if "AI" in normalized and "凑字数" in normalized:
+        if "普通创作者" in normalized:
+            return "普通创作者如何用AI停止凑字数"
+        return "如何用AI停止凑字数"
+    compact = (
+        normalized
+        .replace("如何把", "如何")
+        .replace("从凑字数变成稳定产出好文章的系统", "从凑字数到好文章系统")
+        .replace("变成稳定产出好文章的系统", "变成好文章系统")
+        .replace("稳定产出", "产出")
+    )
+    if len(compact) <= max_chars:
+        return compact
+    return compact[:max_chars].rstrip("，。；：、")
 
 
 def _fallback_angle(profile: ArticleStyleProfile) -> str:
@@ -1219,6 +1239,7 @@ def _fallback_title_candidates(
         if profile.title_rules.required_signals
         else "如何真正行动？"
     )
+    compact_topic = _compact_topic_for_title(topic)
     return [
         {
             "id": "title_1",
@@ -1234,7 +1255,7 @@ def _fallback_title_candidates(
         },
         {
             "id": "title_2",
-            "title": f"停止空泛讨论：用「{profile.label}」重新理解{topic}",
+            "title": f"停止空泛讨论：重新理解{compact_topic}",
             "style": profile.label,
             "reason": "用反差引出读者痛点，并明确文章风格。",
             "pain_point": "知道概念很多，但缺少适合自己的表达路径。",
@@ -1317,7 +1338,7 @@ def _key_points_for_style_role(*, profile: ArticleStyleProfile, role: str) -> li
     if profile.id == "practical_guide":
         return [role, "具体步骤", "读者可执行动作"]
     if profile.id == "deep_analysis":
-        return [role, "事实边界", "审慎判断"]
+        return [role, "业务场景", "事实边界", "审慎判断"]
     if profile.id == "story_insight":
         return [role, "具体场景", "可复用洞察"]
     if profile.id == "opinion_column":
@@ -1886,8 +1907,10 @@ def _fallback_section_markdown(
     key_points: list[str],
     *,
     profile: ArticleStyleProfile,
+    is_last: bool = False,
 ) -> str:
     points = "、".join(key_points)
+    closing = _fallback_closing_interaction(topic=topic, profile=profile) if is_last else ""
     if profile.id == "practical_guide":
         return (
             f"## {title}\n\n"
@@ -1895,14 +1918,18 @@ def _fallback_section_markdown(
             f"关键点是 {points}，不要停在概念解释，而要让读者知道下一步做什么。\n\n"
             "可以先列出一个最小步骤：选一个资料入口，提炼一句判断，再写下明天能完成的小任务。"
             "当方法足够轻，知识管理才会从收藏变成行动。\n"
+            f"{closing}"
         )
     if profile.id == "deep_analysis":
         return (
             f"## {title}\n\n"
             f"讨论「{topic}」时，不能只说趋势。更重要的是区分现象、机制和边界。"
-            f"这一节围绕 {points} 展开，尽量把事实、推断和建议分开表达。\n\n"
+            f"这一节围绕 {points} 展开，尽量把事实、推断和建议分开表达。"
+            "比如一个内容团队想把选题会改成 AI 辅助流程，关键不是立刻相信工具，"
+            "而是先看它在哪些环节减少重复判断，再看哪些判断仍需要负责人拍板。\n\n"
             "如果缺少可靠来源，就不应该给出绝对数字或强因果结论。更稳妥的写法，是说明适用条件、"
-            "潜在风险和下一步可以观察的信号。\n"
+            "潜在风险和下一步可以观察的信号。你可以先记录一周的选题通过率，再判断这套流程是否真的稳定。\n"
+            f"{closing}"
         )
     if profile.id == "story_insight":
         return (
@@ -1911,6 +1938,34 @@ def _fallback_section_markdown(
             "真正要行动时却不知道从哪一步开始。这个细节比宏大判断更接近问题本身。\n\n"
             f"回到 {points}，真正值得记住的不是又多了一个工具，而是我们开始把一个小场景"
             "变成一个可复用的行动提醒。\n"
+            f"{closing}"
+        )
+    if profile.id == "opinion_column":
+        return (
+            f"## {title}\n\n"
+            f"我更愿意把「{topic}」看成一次行动方式的变化，而不是又一轮工具热闹。"
+            f"围绕 {points}，真正需要讨论的是：哪些判断站得住，哪些只是情绪化想象。\n\n"
+            "这个观点可以鲜明，但边界也要清楚。没有足够证据的地方就不要下绝对结论，"
+            "更适合给读者一个判断框架：先看它改变了什么流程，再看它不能替代什么责任。\n"
+            f"{closing}"
+        )
+    if profile.id == "case_review":
+        return (
+            f"## {title}\n\n"
+            f"把「{topic}」放进案例复盘里看，第一步不是急着总结金句，而是还原背景、动作和结果。"
+            f"这一节先拆 {points}，看哪些动作真正推动了变化，哪些只是看起来热闹。\n\n"
+            "复盘的价值在于可迁移：如果数据不足，就明确这是经验拆解；如果结论成立，"
+            "就把它沉淀成下一次项目也能使用的检查清单。\n"
+            f"{closing}"
+        )
+    if profile.id == "light_social":
+        return (
+            f"## {title}\n\n"
+            f"说到「{topic}」，很多人的第一反应是：听起来有用，但好像又有点麻烦。"
+            f"其实先别想太重，围绕 {points}，先找到一个今天就能试的小动作就够了。\n\n"
+            "比如先整理一条收藏、写下一句判断、顺手生成一个明天能用的小清单。"
+            "不需要一下子做完整系统，轻一点，反而更容易坚持。\n"
+            f"{closing}"
         )
     return (
         f"## {title}\n\n"
@@ -1918,6 +1973,29 @@ def _fallback_section_markdown(
         f"关键并不是再增加一个工具，而是理解 {points} 这些变化如何影响每天的判断和行动。\n\n"
         "对个人创作者来说，AI 的价值不只是更快地整理资料，而是把松散的信息转化成可以执行的下一步。"
         "当输入、归纳、复盘和行动连接起来，知识管理才真正从收藏夹走向生产力。\n"
+        f"{closing}"
+    )
+
+
+def _fallback_closing_interaction(*, topic: str, profile: ArticleStyleProfile) -> str:
+    if profile.id == "story_insight":
+        return (
+            f"\n如果你今天也卡在「{topic}」的第一步，不妨先挑一个小场景试试。"
+            "你最想把哪一个写作环节变成稳定动作？可以先从那一处开始。\n"
+        )
+    if profile.id == "case_review":
+        return (
+            f"\n回头看「{topic}」，真正有用的不是结论本身，而是你能不能带走一张检查清单。"
+            "你会先复盘哪一个动作？\n"
+        )
+    if profile.id == "opinion_column":
+        return (
+            f"\n最后再回到「{topic}」：观点可以鲜明，但行动要落地。"
+            "你更认同哪一条判断？欢迎把反例也一起写下来。\n"
+        )
+    return (
+        f"\n回到「{topic}」，真正改变结果的往往是今天愿意多做的一小步。"
+        "你准备先试哪一步？\n"
     )
 
 

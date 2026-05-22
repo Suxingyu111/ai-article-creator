@@ -885,7 +885,8 @@ interface ArticleListItem {
         "insertion_rule": "after_paragraph",
         "visual_type": "diagram",
         "visual_intent": "围绕段落内容配图",
-        "paragraph_excerpt": "AI 让知识管理从信息堆积转向行动闭环。"
+        "paragraph_excerpt": "AI 让知识管理从信息堆积转向行动闭环。",
+        "style_preset": "实用方法型"
       },
       "strategy": {
         "selected_provider": "mermaid",

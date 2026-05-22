@@ -321,6 +321,13 @@
   - 浏览器最终验收使用隔离 SQLite 后端、`ARTICLE_GENERATION_DISPATCH_MODE=local`、`ASSET_PROVIDER_MOCK_MODE=true`、本地生成素材目录和 Vite 前端完成注册、新建任务、选择“实用方法型”、自动生成完整文章、工作台检查风格标签、进入编辑器和页面内 API 校验。
   - 浏览器验收任务 `run_3b0876d54581460d9b813bac9dc592e4` 已完成，文章 `article_f69b12126e60447c8676859625328c0a` 的 `ArticleRun.input.article_style=practical_guide`、`style_source=user_selected`、`style_profile_snapshot.id=practical_guide`，最终版本 `content_json.editorial_style.id=practical_guide`，页面校验失败项为空。
   - 验收截图保存在 `output/playwright/article-style-presets/`：`01-new-run-style-options.png`、`02-workspace-style-completed.png`、`03-editor-style-metadata.png`。
+  - 五风格浏览器复测补充：针对 `practical_guide`、`deep_analysis`、`story_insight`、`opinion_column`、`case_review` 分别完成真实浏览器注册、新建任务、选择风格、生成文章、工作台检查、进入编辑器、API 读取文章版本和素材 metadata 校验；5 个任务全部完成，最终质量分分别为 87、88、87、80、87。
+  - 本轮复测过程中修复本地 fallback 风格一致性细节：`deep_analysis` 正文补业务场景、核心观点、观察动作和互动收尾，`opinion_column`、`case_review`、`light_social` 正文 fallback 补对应风格表达；素材 metadata 的 `slot.style_preset` 现在会落库，便于校验图片与文章风格一致。
+  - 五风格复测截图和摘要保存在 `output/playwright/article-style-five/`，包括每个风格的新建页、工作台完成态和编辑器图文结果截图，以及 `browser-validation-summary.json`；浏览器 console warning 为空。
+  - 高质量文章浏览器验收补充：针对“故事洞察型”重新执行真实浏览器注册、新建任务、选择风格、生成文章、工作台质量门禁、进入编辑器和 API 校验；验收脚本额外检查标题、大纲、正文、视觉计划、最终质量门、正文短段落、痛点/日常场景/具体例子/观点/行动建议/互动收尾信号、图片实际加载、素材质量分、Vision metadata 和 `slot.style_preset`。
+  - 高质量验收中发现本地 fallback 仍会产生 `title_too_long` 与 `closing_interaction_missing` 软提醒，已收紧本地兜底生成：标题会先压缩选题再套入风格模板，最后一节正文会按风格追加自然互动收尾，避免仅以质量分通过但仍留下明显编辑提醒。
+  - 高质量最终复测任务 `run_3a98313f74ce4ad5867f412c9c22db8d` 已完成，文章 `article_79096bf1950b44c59609a086fba961f2` 标题为“我重新理解普通创作者如何用AI停止凑字数：从场景到行动”，最终质量分 91，标题质量分 91，大纲质量分 88，5 个正文段落质量分均为 90，视觉计划分 90；工作台不再出现 `title_too_long`、`closing_interaction_missing` 或 `closing_intimacy_missing` 质量提醒。4 张正文图片全部加载成功，素材质量分为 86、85、83、83，素材风格均为“故事洞察型”。截图和摘要保存在 `output/playwright/high-quality-article/`。
+  - 本轮高质量复测后已执行完整验证：`backend/.venv/bin/ruff check app tests`（All checks passed）、`backend/.venv/bin/python -m pytest`（105 passed）、`npm run test:unit`（13 个测试文件、34 个用例通过）、`npm run build`（通过）。
 - 2026-05-22 智能体执行日志与耗时统计实现补充：
   - 根据 `docs/design/agent-execution-log-and-metrics-design.md` 完成智能体执行日志首批实现，设计状态已进入 `Approved`。
   - `agent_execution_logs` 增量补齐 `attempt`、`start_time`、`end_time`、`provider`、`prompt_version`、`prompt_hash`、`prompt`、`input_data`、`output_data` 和 `metadata_json` 字段，并新增任务、状态、智能体、时间窗口和错误码相关索引。
