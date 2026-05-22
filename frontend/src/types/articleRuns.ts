@@ -88,6 +88,50 @@ export interface ArticleRunEvent {
   data: Record<string, unknown>
 }
 
+export type AgentExecutionStatus = 'RUNNING' | 'SUCCESS' | 'FAILED'
+
+export interface AgentExecutionLogItem {
+  id: string
+  run_id: string
+  agent_name: string
+  node_name: string
+  attempt: number
+  status: AgentExecutionStatus
+  start_time: string
+  end_time: string | null
+  duration_ms: number | null
+  model: string | null
+  provider: string | null
+  prompt_version: string | null
+  prompt_hash: string | null
+  input_summary: string | null
+  output_summary: string | null
+  prompt_tokens: number | null
+  completion_tokens: number | null
+  cost_usd: string | null
+  error_code: string | null
+  error_message: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface AgentExecutionLogSummary {
+  total_agents: number
+  running_count: number
+  success_count: number
+  failed_count: number
+  total_duration_ms: number
+  slowest_agent: string | null
+  first_started_at: string | null
+  last_finished_at: string | null
+}
+
+export interface AgentExecutionLogResponse {
+  run_id: string
+  summary: AgentExecutionLogSummary
+  items: AgentExecutionLogItem[]
+}
+
 export interface TitleCandidate {
   id: string
   title: string

@@ -5,6 +5,7 @@ import type {
   ArticleRunCreateRequest,
   ArticleRunCreatedResponse,
   ArticleRunDetail,
+  AgentExecutionLogResponse,
   ArticleRunStatusResponse,
   AssetPlanRevisionResponse,
   ResumeOutlineRequest,
@@ -22,6 +23,12 @@ export function createArticleRun(payload: ArticleRunCreateRequest) {
 
 export function getArticleRun(runId: string) {
   return requestJson<ArticleRunDetail>(`/api/articles/runs/${runId}`)
+}
+
+export function getArticleRunAgentLogs(runId: string) {
+  return requestJson<AgentExecutionLogResponse>(`/api/articles/runs/${runId}/agent-logs`, {
+    method: 'GET',
+  })
 }
 
 export function cancelArticleRun(runId: string) {

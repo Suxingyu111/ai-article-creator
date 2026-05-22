@@ -445,6 +445,11 @@ a {
   background: var(--color-amber-soft);
 }
 
+.agent-failed .agent-icon {
+  color: var(--color-rose);
+  background: var(--color-rose-soft);
+}
+
 .is-spinning {
   animation: spin 1s linear infinite;
 }

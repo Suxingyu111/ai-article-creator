@@ -1,4 +1,7 @@
-from fastapi import APIRouter, Depends
+from datetime import datetime
+
+import redis.asyncio as redis
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,16 +32,51 @@ from app.schemas.admin import (
     AdminUserListResponse,
     AdminUserStatusResponse,
 )
+from app.schemas.agent_execution_logs import AgentMetricsResponse
 from app.schemas.billing import (
     AdminMembershipGrantResponse,
     MembershipGrantRequest,
     MembershipGrantRevokeRequest,
 )
 from app.services.admin_users import AdminUserService
+from app.services.agent_execution_logs import AgentMetricsService
 from app.services.auth import QuotaService, serialize_quota
 from app.services.membership import MembershipPolicyService, serialize_grant
 
 router = APIRouter()
+
+
+class RedisMetricsCache:
+    def __init__(self, redis_url: str) -> None:
+        self.redis_url = redis_url
+
+    async def get(self, key: str) -> str | None:
+        client = redis.from_url(self.redis_url, decode_responses=True)
+        try:
+            return await client.get(key)
+        finally:
+            await client.aclose()
+
+    async def setex(self, key: str, ttl_seconds: int, value: str) -> None:
+        client = redis.from_url(self.redis_url, decode_responses=True)
+        try:
+            await client.setex(key, ttl_seconds, value)
+        finally:
+            await client.aclose()
+
+    async def ttl(self, key: str) -> int | None:
+        client = redis.from_url(self.redis_url, decode_responses=True)
+        try:
+            value = await client.ttl(key)
+        finally:
+            await client.aclose()
+        return int(value) if value is not None else None
+
+
+def get_agent_metrics_cache(
+    settings: Settings = Depends(get_settings_dependency),
+) -> RedisMetricsCache:
+    return RedisMetricsCache(settings.redis_url)
 
 
 def get_admin_user_service(
@@ -246,6 +284,30 @@ async def membership_usage_summary(
             )
             for item in recent_events
         ],
+    )
+
+
+@router.get("/agent-metrics", response_model=AgentMetricsResponse)
+async def agent_metrics(
+    from_time: datetime | None = Query(default=None, alias="from"),
+    to_time: datetime | None = Query(default=None, alias="to"),
+    agent_name: str | None = Query(default=None),
+    status: str | None = Query(default=None),
+    granularity: str = Query(default="none"),
+    refresh: bool = Query(default=False),
+    session: AsyncSession = Depends(get_db_session),
+    _: CurrentUser = Depends(require_admin),
+    settings: Settings = Depends(get_settings_dependency),
+    cache: RedisMetricsCache = Depends(get_agent_metrics_cache),
+) -> AgentMetricsResponse:
+    service = AgentMetricsService(session=session, settings=settings, cache=cache)
+    return await service.get_metrics(
+        from_time=from_time,
+        to_time=to_time,
+        agent_name=agent_name,
+        status=status,
+        granularity=granularity,
+        refresh=refresh,
     )
 
 

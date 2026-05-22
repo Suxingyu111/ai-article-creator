@@ -92,6 +92,17 @@ cp .env.example .env
 | `VIP_MAX_ASSET_SLOTS_PER_ARTICLE` | VIP 单篇文章最大素材槽位数。 |
 | `ADMIN_MEMBERSHIP_BYPASS_ENABLED` | 管理员是否跳过会员额度限制；不跳过账号状态、CSRF 和系统安全保护。 |
 
+## 智能体日志与统计配置
+
+| 变量 | 怎么配置 |
+| --- | --- |
+| `AGENT_EXECUTION_LOG_ENABLED` | 是否启用 5 个主智能体的结构化执行日志，默认 `true`。 |
+| `AGENT_EXECUTION_LOG_PAYLOAD_ENABLED` | 是否记录脱敏后的结构化 input/output payload，默认 `true`。 |
+| `AGENT_EXECUTION_LOG_PROMPT_ENABLED` | 是否记录脱敏和截断后的 prompt，默认 `true`；生产可按隐私策略关闭。 |
+| `AGENT_EXECUTION_LOG_MAX_PROMPT_BYTES` | 单条日志 prompt 最大字节数，默认 `20480`。 |
+| `AGENT_EXECUTION_LOG_MAX_JSON_BYTES` | 单条日志 JSON payload 最大字节数，默认 `65536`。 |
+| `AGENT_METRICS_CACHE_TTL_SECONDS` | `/api/admin/agent-metrics` Redis 统计缓存 TTL，默认 `3600` 秒。 |
+
 ## 配图生成配置
 
 当前配图链路支持 Pexels、Unsplash、Pixabay、Openverse、Nano Banana、OpenAI Images、Mermaid、Iconify、本地表情包模板、Imgflip、GIPHY、Bing 表情包搜索、SVG 概念图，以及本地或腾讯云 COS 统一存储：

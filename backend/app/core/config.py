@@ -203,6 +203,30 @@ class Settings(BaseSettings):
         default="disabled",
         validation_alias="EDITORIAL_EVAL_MODE",
     )
+    agent_execution_log_enabled: bool = Field(
+        default=True,
+        validation_alias="AGENT_EXECUTION_LOG_ENABLED",
+    )
+    agent_execution_log_payload_enabled: bool = Field(
+        default=True,
+        validation_alias="AGENT_EXECUTION_LOG_PAYLOAD_ENABLED",
+    )
+    agent_execution_log_prompt_enabled: bool = Field(
+        default=True,
+        validation_alias="AGENT_EXECUTION_LOG_PROMPT_ENABLED",
+    )
+    agent_execution_log_max_prompt_bytes: int = Field(
+        default=20 * 1024,
+        validation_alias="AGENT_EXECUTION_LOG_MAX_PROMPT_BYTES",
+    )
+    agent_execution_log_max_json_bytes: int = Field(
+        default=64 * 1024,
+        validation_alias="AGENT_EXECUTION_LOG_MAX_JSON_BYTES",
+    )
+    agent_metrics_cache_ttl_seconds: int = Field(
+        default=3600,
+        validation_alias="AGENT_METRICS_CACHE_TTL_SECONDS",
+    )
     asset_derivatives_enabled: bool = Field(
         default=False,
         validation_alias="ASSET_DERIVATIVES_ENABLED",

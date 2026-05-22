@@ -25,6 +25,7 @@ from app.models.auth import AuthSession
 from app.models.base import utc_now
 from app.models.enums import UserStatus
 from app.models.users import User
+from app.schemas.agent_execution_logs import AgentExecutionLogResponse
 from app.schemas.article_runs import (
     ArticleRunCreate,
     ArticleRunCreated,
@@ -37,6 +38,7 @@ from app.schemas.article_runs import (
     ReviseAssetPlanRequest,
 )
 from app.schemas.events import RunEventRead
+from app.services.agent_execution_logs import AgentExecutionLogQueryService
 from app.services.article_runs import ArticleRunService
 
 router = APIRouter()
@@ -75,6 +77,28 @@ async def get_article_run(
     service: ArticleRunService = Depends(get_article_run_service),
 ) -> ArticleRunDetail:
     return await service.get_detail(run_id)
+
+
+@router.get(
+    "/{run_id}/agent-logs",
+    response_model=AgentExecutionLogResponse,
+    response_model_exclude_none=True,
+)
+async def list_article_run_agent_logs(
+    run_id: str,
+    include_payload: bool = Query(default=False),
+    status_filter: str | None = Query(default=None, alias="status"),
+    agent_name: str | None = Query(default=None),
+    session: AsyncSession = Depends(get_db_session),
+    current_user: CurrentUser = Depends(get_current_user),
+) -> AgentExecutionLogResponse:
+    service = AgentExecutionLogQueryService(session=session, current_user=current_user)
+    return await service.list_for_run(
+        run_id=run_id,
+        include_payload=include_payload,
+        status=status_filter,
+        agent_name=agent_name,
+    )
 
 
 @router.post(

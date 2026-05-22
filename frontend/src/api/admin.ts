@@ -80,6 +80,53 @@ export interface AdminStripeWebhookFailureListResponse {
   total: number
 }
 
+export interface AdminAgentMetricsQuery {
+  from?: string
+  to?: string
+  agent_name?: string
+  status?: string
+  granularity?: 'none' | 'hour' | 'day'
+  refresh?: boolean
+}
+
+export interface AdminAgentMetricsResponse {
+  window: {
+    from: string
+    to: string
+    cache_hit: boolean
+    cache_ttl_seconds?: number | null
+    cache_unavailable: boolean
+  }
+  overall: {
+    execution_count: number
+    success_count: number
+    failed_count: number
+    success_rate: number
+    failure_rate: number
+    avg_duration_ms?: number | null
+    max_duration_ms?: number | null
+    total_duration_ms: number
+    prompt_tokens: number
+    completion_tokens: number
+    cost_usd: string
+  }
+  by_agent: Array<{
+    agent_name: string
+    execution_count: number
+    success_count: number
+    failed_count: number
+    success_rate: number
+    avg_duration_ms?: number | null
+    max_duration_ms?: number | null
+    cost_usd: string
+  }>
+  errors: Array<{
+    agent_name: string
+    error_code: string
+    count: number
+  }>
+}
+
 export function listAdminUsers() {
   return requestJson<AdminUserListResponse>('/api/admin/users')
 }
@@ -90,6 +137,20 @@ export function loadAdminMembershipUsage() {
 
 export function loadAdminStripeWebhookFailures() {
   return requestJson<AdminStripeWebhookFailureListResponse>('/api/admin/stripe/webhook-failures')
+}
+
+export function loadAdminAgentMetrics(query: AdminAgentMetricsQuery = {}) {
+  const params = new URLSearchParams()
+  if (query.from) params.set('from', query.from)
+  if (query.to) params.set('to', query.to)
+  if (query.agent_name) params.set('agent_name', query.agent_name)
+  if (query.status) params.set('status', query.status)
+  if (query.granularity) params.set('granularity', query.granularity)
+  if (query.refresh) params.set('refresh', 'true')
+  const suffix = params.toString() ? `?${params.toString()}` : ''
+  return requestJson<AdminAgentMetricsResponse>(`/api/admin/agent-metrics${suffix}`, {
+    method: 'GET',
+  })
 }
 
 export function getAdminUser(userId: string) {

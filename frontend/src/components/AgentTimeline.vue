@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { CircleCheck, Loading, MoreFilled } from '@element-plus/icons-vue'
+import { CircleCheck, CircleClose, Loading, MoreFilled } from '@element-plus/icons-vue'
 import type { ArticleRunEvent } from '../types/articleRuns'
 
 const props = defineProps<{
@@ -23,13 +23,35 @@ const steps = computed(() =>
     const completed = props.events.some(
       (event) => event.event === 'agent.completed' && event.data.agent_name === agentName,
     )
+    const failedEvent = props.events.find(
+      (event) => event.event === 'agent.failed' && event.data.agent_name === agentName,
+    )
+    const completedEvent = props.events.find(
+      (event) => event.event === 'agent.completed' && event.data.agent_name === agentName,
+    )
+    const duration = formatDuration(
+      Number(completedEvent?.data.duration_ms ?? failedEvent?.data.duration_ms ?? 0),
+    )
+    const error = typeof failedEvent?.data.error_message === 'string' ? failedEvent.data.error_message : ''
     return {
       name: label,
-      state: completed ? 'done' : started ? 'active' : 'idle',
-      detail: completed ? '已完成' : started ? '执行中' : '等待执行',
+      state: failedEvent ? 'failed' : completed ? 'done' : started ? 'active' : 'idle',
+      detail: failedEvent
+        ? `失败${duration ? ` / ${duration}` : ''}${error ? ` / ${error}` : ''}`
+        : completed
+          ? `已完成${duration ? ` / ${duration}` : ''}`
+          : started
+            ? '执行中'
+            : '等待执行',
     }
   }),
 )
+
+function formatDuration(durationMs: number) {
+  if (!Number.isFinite(durationMs) || durationMs <= 0) return ''
+  if (durationMs < 1000) return `${durationMs}ms`
+  return `${(durationMs / 1000).toFixed(1)}s`
+}
 </script>
 
 <template>
@@ -43,6 +65,7 @@ const steps = computed(() =>
       <li v-for="step in steps" :key="step.name" :class="`agent-${step.state}`">
         <span class="agent-icon">
           <el-icon v-if="step.state === 'done'"><CircleCheck /></el-icon>
+          <el-icon v-else-if="step.state === 'failed'"><CircleClose /></el-icon>
           <el-icon v-else-if="step.state === 'active'" class="is-spinning"><Loading /></el-icon>
           <el-icon v-else><MoreFilled /></el-icon>
         </span>

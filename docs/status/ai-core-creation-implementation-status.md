@@ -321,10 +321,25 @@
   - 浏览器最终验收使用隔离 SQLite 后端、`ARTICLE_GENERATION_DISPATCH_MODE=local`、`ASSET_PROVIDER_MOCK_MODE=true`、本地生成素材目录和 Vite 前端完成注册、新建任务、选择“实用方法型”、自动生成完整文章、工作台检查风格标签、进入编辑器和页面内 API 校验。
   - 浏览器验收任务 `run_3b0876d54581460d9b813bac9dc592e4` 已完成，文章 `article_f69b12126e60447c8676859625328c0a` 的 `ArticleRun.input.article_style=practical_guide`、`style_source=user_selected`、`style_profile_snapshot.id=practical_guide`，最终版本 `content_json.editorial_style.id=practical_guide`，页面校验失败项为空。
   - 验收截图保存在 `output/playwright/article-style-presets/`：`01-new-run-style-options.png`、`02-workspace-style-completed.png`、`03-editor-style-metadata.png`。
+- 2026-05-22 智能体执行日志与耗时统计实现补充：
+  - 根据 `docs/design/agent-execution-log-and-metrics-design.md` 完成智能体执行日志首批实现，设计状态已进入 `Approved`。
+  - `agent_execution_logs` 增量补齐 `attempt`、`start_time`、`end_time`、`provider`、`prompt_version`、`prompt_hash`、`prompt`、`input_data`、`output_data` 和 `metadata_json` 字段，并新增任务、状态、智能体、时间窗口和错误码相关索引。
+  - 新增 `AgentExecutionLogger` 异步上下文管理器，5 个主智能体统一通过 `observe_agent()` 写入单条 `RUNNING -> SUCCESS/FAILED` 日志，自动计算 `duration_ms`，并发布带 `log_id` 和耗时的 `agent.started`、`agent.completed`、`agent.failed` SSE 事件。
+  - 日志服务新增 prompt、input、output 和错误信息的递归脱敏、大小截断和 hash 记录；普通用户查询任务日志时默认不返回内部 prompt 和结构化 payload。
+  - 新增 `GET /api/articles/runs/{run_id}/agent-logs`，支持按任务查询智能体日志和任务级汇总；普通用户只能查询自己的任务，管理员可查询所有任务。
+  - 新增 `GET /api/admin/agent-metrics`，支持按时间窗口、智能体和状态统计执行次数、成功率、失败率、平均耗时、最大耗时、token、成本和错误分布；统计结果通过 Redis cache-aside 缓存 1 小时，`refresh=true` 可强制刷新，Redis 不可用时降级查数据库。
+  - 前端新增任务日志和 admin metrics API client 类型；工作台 `AgentTimeline` 展示 `agent.completed` / `agent.failed` 中的耗时和失败摘要；管理后台新增 Agent 成功率、平均耗时和按智能体聚合表格。
+  - 新增后端测试 `backend/tests/test_agent_execution_logs.py` 和 `backend/tests/test_admin_agent_metrics.py`，覆盖日志上下文成功/失败、失败 rollback 后日志仍保留、任务日志查询、管理员统计和缓存命中；更新工作流测试确认完整生成后 5 个智能体各生成 1 条 `SUCCESS` 日志。
+  - 新增前端测试 `frontend/src/api/admin.test.ts` 和 `frontend/src/components/AgentTimeline.test.ts`，并更新 `articleRuns` API 测试，覆盖任务日志 API、管理员统计 API 和智能体耗时/失败展示。
+  - 浏览器验收中发现 `asset_generation_agent` 作为编排型智能体缺少日志 `prompt_hash`，已补充固定日志 prompt，并在工作流测试中断言 5 个主智能体均写入 `sha256:` prompt hash。
+  - 浏览器最终验收使用隔离 SQLite 后端、`DEEPSEEK_API_KEY=`、`OPENAI_API_KEY=`、`ARTICLE_GENERATION_DISPATCH_MODE=local`、`ASSET_PROVIDER_MOCK_MODE=true`、`MAX_ASSET_SLOTS_PER_ARTICLE=3` 和 Vite 前端完成管理员注册/登录、新建自动生成任务、等待 5 个智能体完成、工作台耗时展示、任务日志接口查询和管理后台统计页展示。
+  - 浏览器验收任务 `run_5440dff1f30948dc915f1ef48eb869b8` 已完成，`GET /api/articles/runs/{run_id}/agent-logs?include_payload=true` 返回 5 条日志、`success_count=5`、`failed_count=0`、每条日志均包含 `start_time`、`end_time`、`duration_ms` 和 `prompt_hash`；`GET /api/admin/agent-metrics?refresh=true` 返回累计 10 次智能体执行、整体成功率 100%，按 5 个 Agent 聚合展示平均耗时。
+  - 浏览器验收截图和摘要保存在 `output/playwright/agent-execution-logs/`：`01-workspace-agent-durations.png`、`02-admin-agent-metrics.png`、`03-agent-logs-api-response.png`、`browser-validation-summary.json`；浏览器 console error/warning 为空。
 
 ## 已知限制
 
 - 当前已接入 Pexels、Unsplash、Pixabay、Openverse、Nano Banana、OpenAI Images、Mermaid、Iconify、本地表情包模板、Imgflip、GIPHY、Bing 表情包、SVG 概念图 provider、策略选择器和本地/COS storage 抽象；真实第三方 provider 在生产环境仍需要配置对应凭证或运行时依赖。
+- 智能体执行日志已能按任务查询和按管理端聚合；P95/P99、离线报表和 OpenTelemetry trace 接入仍属于后续增强。
 - 文章风格预设当前为单选首期能力；同一选题一次性生成多个风格版本属于二期扩展，需要在版本分组、额度扣减和批量任务编排确认后再实现。
 - 当前图片压缩和过期素材清理任务尚未实现。
 - 当前结构化智能体已支持 schema 语义重试；正文流式输出仍主要依赖模型直接生成 Markdown，尚未做正文级语义重写。

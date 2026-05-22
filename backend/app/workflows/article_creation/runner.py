@@ -7,7 +7,7 @@ from typing import Any, TypeVar
 
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.ai.client import AIClient
 from app.ai.editorial_schemas import (
@@ -35,7 +35,7 @@ from app.core.identifiers import new_prefixed_id
 from app.models.articles import Article, ArticleRun, ArticleVersion
 from app.models.base import utc_now
 from app.models.enums import ArticleStatus, ArticleVersionStatus, RunStatus
-from app.models.observability import AgentExecutionLog
+from app.services.agent_execution_logs import AgentExecutionLogger
 from app.services.article_composer import ArticleComposer
 from app.services.editorial.claims import ClaimLedgerBuilder
 from app.services.editorial.planner import EditorialPlanner
@@ -85,10 +85,22 @@ _MEME_PROVIDERS = {"bing_meme", "giphy", "imgflip", "local_meme_template"}
 
 
 class ArticleCreationRunner:
-    def __init__(self, *, session: AsyncSession, settings: Settings) -> None:
+    def __init__(
+        self,
+        *,
+        session: AsyncSession,
+        settings: Settings,
+        log_sessionmaker: async_sessionmaker[AsyncSession] | None = None,
+    ) -> None:
         self.session = session
         self.settings = settings
         self.events = RunEventPublisher(session=session, auto_commit=True)
+        self.agent_logger = AgentExecutionLogger(
+            session=session,
+            sessionmaker=log_sessionmaker,
+            events=self.events,
+            settings=settings,
+        )
         self.ai = AIClient(settings=settings)
         self.asset_orchestrator = VisualAssetOrchestrator(
             session=session,
@@ -466,7 +478,6 @@ class ArticleCreationRunner:
 
     async def _generate_title(self, run: ArticleRun) -> TitleResult:
         model = self.settings.deepseek_model_fast
-        await self._log_agent_start(run, "title_agent", model=model)
         resolved_style = await self._ensure_style_context(run)
         profile = resolved_style.profile
         payload = run.input_json
@@ -482,39 +493,53 @@ class ArticleCreationRunner:
             "candidates": _fallback_title_candidates(topic=topic, title=title, profile=profile),
             "recommended_candidate_id": "title_1",
         }
-        result = await self._complete_schema_json(
-            schema=TitleResult,
-            model=model,
-            messages=_schema_messages(
-                TitleResult,
-                (
-                    "请根据下面的文章创作需求生成 2-4 个中文长文标题候选，并推荐一个最佳标题。\n"
-                    f"选题：{topic}\n"
-                    f"目标读者：{payload.get('audience') or '中文读者'}\n"
-                    f"语气：{payload.get('tone') or profile.tone_profile.voice}\n"
-                    f"{resolved_style.prompt_instruction}"
-                ),
-            ),
-            fallback=fallback,
+        prompt = (
+            "请根据下面的文章创作需求生成 2-4 个中文长文标题候选，并推荐一个最佳标题。\n"
+            f"选题：{topic}\n"
+            f"目标读者：{payload.get('audience') or '中文读者'}\n"
+            f"语气：{payload.get('tone') or profile.tone_profile.voice}\n"
+            f"{resolved_style.prompt_instruction}"
         )
-        self._record_agent_audit(
+        async with self.agent_logger.observe_agent(
             run=run,
             agent_name="title_agent",
-            schema_name="TitleResult",
+            node_name="title_agent",
             model=model,
-            temperature=0.4,
-        )
-        await self._log_agent_completed(
-            run,
-            "title_agent",
-            result.candidates[0].title,
-            model=model,
-        )
+            provider=_provider_for_model(model),
+            prompt_version=_prompt_version_for_agent(
+                agent_name="title_agent",
+                version=self.settings.editorial_prompt_version,
+            ),
+            prompt=prompt,
+            input_data={
+                "topic": topic,
+                "audience": payload.get("audience"),
+                "tone": payload.get("tone"),
+                "article_style": resolved_style.profile.id,
+            },
+            metadata={"schema_name": "TitleResult", "temperature": 0.4},
+        ) as execution:
+            result = await self._complete_schema_json(
+                schema=TitleResult,
+                model=model,
+                messages=_schema_messages(TitleResult, prompt),
+                fallback=fallback,
+            )
+            self._record_agent_audit(
+                run=run,
+                agent_name="title_agent",
+                schema_name="TitleResult",
+                model=model,
+                temperature=0.4,
+            )
+            execution.set_output(
+                output_summary=result.candidates[0].title,
+                output_data=result.model_dump(),
+            )
         return result
 
     async def _generate_outline(self, run: ArticleRun, selected_title: str) -> OutlineResult:
         model = self.settings.deepseek_model_fast
-        await self._log_agent_start(run, "outline_agent", model=model)
         resolved_style = await self._ensure_style_context(run)
         profile = resolved_style.profile
         topic = run.input_json["topic"]
@@ -525,30 +550,47 @@ class ArticleCreationRunner:
                 f"按「{profile.label}」组织结构，{profile.outline_rules.pacing}"
             ),
         }
-        result = await self._complete_schema_json(
-            schema=OutlineResult,
-            model=model,
-            messages=_schema_messages(
-                OutlineResult,
-                (
-                    "请为中文长文生成可直接写作的大纲，要求结构清晰、每节有明确写作目标和配图提示。\n"
-                    f"文章标题：《{selected_title}》\n"
-                    f"选题：{topic}\n"
-                    f"目标读者：{run.input_json.get('audience') or '中文读者'}\n"
-                    f"期望字数：{run.input_json.get('expected_length') or 3000}\n"
-                    f"{resolved_style.prompt_instruction}"
-                ),
-            ),
-            fallback=fallback,
+        prompt = (
+            "请为中文长文生成可直接写作的大纲，要求结构清晰、每节有明确写作目标和配图提示。\n"
+            f"文章标题：《{selected_title}》\n"
+            f"选题：{topic}\n"
+            f"目标读者：{run.input_json.get('audience') or '中文读者'}\n"
+            f"期望字数：{run.input_json.get('expected_length') or 3000}\n"
+            f"{resolved_style.prompt_instruction}"
         )
-        self._record_agent_audit(
+        async with self.agent_logger.observe_agent(
             run=run,
             agent_name="outline_agent",
-            schema_name="OutlineResult",
+            node_name="outline_agent",
             model=model,
-            temperature=0.4,
-        )
-        await self._log_agent_completed(run, "outline_agent", result.summary, model=model)
+            provider=_provider_for_model(model),
+            prompt_version=_prompt_version_for_agent(
+                agent_name="outline_agent",
+                version=self.settings.editorial_prompt_version,
+            ),
+            prompt=prompt,
+            input_data={
+                "selected_title": selected_title,
+                "topic": topic,
+                "expected_length": run.input_json.get("expected_length"),
+                "article_style": resolved_style.profile.id,
+            },
+            metadata={"schema_name": "OutlineResult", "temperature": 0.4},
+        ) as execution:
+            result = await self._complete_schema_json(
+                schema=OutlineResult,
+                model=model,
+                messages=_schema_messages(OutlineResult, prompt),
+                fallback=fallback,
+            )
+            self._record_agent_audit(
+                run=run,
+                agent_name="outline_agent",
+                schema_name="OutlineResult",
+                model=model,
+                temperature=0.4,
+            )
+            execution.set_output(output_summary=result.summary, output_data=result.model_dump())
         return result
 
     async def _generate_body(
@@ -558,82 +600,108 @@ class ArticleCreationRunner:
         outline_result: OutlineResult,
     ) -> BodyResult:
         model = self.settings.deepseek_model_pro
-        await self._log_agent_start(run, "body_agent", model=model)
         resolved_style = await self._ensure_style_context(run)
         profile = resolved_style.profile
-        sections: list[BodySection] = []
-        full_parts = [f"# {selected_title}\n\n"]
-        for section in outline_result.outline:
-            await self.events.publish(
-                run_id=run.id,
-                event="body.section.started",
-                data={"section_id": section.id, "title": section.title},
-            )
-            fallback = _fallback_section_markdown(
-                section.title,
-                run.input_json["topic"],
-                section.key_points,
-                profile=profile,
-            )
-            markdown = ""
-            async for delta in self.ai.stream_text(
-                model=model,
-                messages=[
-                    {
-                        "role": "user",
-                        "content": (
-                            "请为下面的中文长文写作一个 Markdown 章节，只输出该章节内容。\n"
-                            f"文章标题：《{selected_title}》\n"
-                            f"选题：{run.input_json['topic']}\n"
-                            f"目标读者：{run.input_json.get('audience') or '中文读者'}\n"
-                            f"语气：{run.input_json.get('tone') or profile.tone_profile.voice}\n"
-                            f"章节标题：{section.title}\n"
-                            f"章节目标：{section.goal}\n"
-                            f"关键点：{'、'.join(section.key_points)}\n"
-                            f"期望字数：{section.expected_words}\n"
-                            f"{resolved_style.prompt_instruction}\n"
-                            "要求使用二级标题开头，内容具体、有观点、有可操作建议，避免空泛口号。"
-                        ),
-                    }
-                ],
-                fallback_text=fallback,
-            ):
-                markdown += delta.text
-                await self.events.publish(
-                    run_id=run.id,
-                    event="body.delta",
-                    data={"section_id": section.id, "delta": delta.text},
-                )
-            word_count = len(markdown)
-            sections.append(
-                BodySection(
-                    section_id=section.id,
-                    title=section.title,
-                    markdown=markdown,
-                    word_count=word_count,
-                )
-            )
-            full_parts.append(markdown)
-            full_parts.append("\n\n")
-            await self.events.publish(
-                run_id=run.id,
-                event="body.section.completed",
-                data={"section_id": section.id, "word_count": word_count},
-            )
-        result = BodyResult(sections=sections, full_markdown="".join(full_parts).strip())
-        self._record_agent_audit(
+        body_prompt_summary = (
+            f"文章标题：《{selected_title}》\n"
+            f"选题：{run.input_json['topic']}\n"
+            f"章节数：{len(outline_result.outline)}\n"
+            f"{resolved_style.prompt_instruction}"
+        )
+        async with self.agent_logger.observe_agent(
             run=run,
             agent_name="body_agent",
-            schema_name="BodyResult",
+            node_name="body_agent",
             model=model,
-            temperature=0.4,
-        )
-        await self._log_agent_completed(
-            run,
-            "body_agent",
-            f"{len(sections)} 个章节",
-            model=model,
-        )
+            provider=_provider_for_model(model),
+            prompt_version=_prompt_version_for_agent(
+                agent_name="body_agent",
+                version=self.settings.editorial_prompt_version,
+            ),
+            prompt=body_prompt_summary,
+            input_data={
+                "selected_title": selected_title,
+                "outline": outline_result.model_dump(),
+                "article_style": resolved_style.profile.id,
+            },
+            metadata={"schema_name": "BodyResult", "temperature": 0.4},
+        ) as execution:
+            sections: list[BodySection] = []
+            full_parts = [f"# {selected_title}\n\n"]
+            for section in outline_result.outline:
+                await self.events.publish(
+                    run_id=run.id,
+                    event="body.section.started",
+                    data={"section_id": section.id, "title": section.title},
+                )
+                fallback = _fallback_section_markdown(
+                    section.title,
+                    run.input_json["topic"],
+                    section.key_points,
+                    profile=profile,
+                )
+                markdown = ""
+                tone = run.input_json.get("tone") or profile.tone_profile.voice
+                async for delta in self.ai.stream_text(
+                    model=model,
+                    messages=[
+                        {
+                            "role": "user",
+                            "content": (
+                                "请为下面的中文长文写作一个 Markdown 章节，只输出该章节内容。\n"
+                                f"文章标题：《{selected_title}》\n"
+                                f"选题：{run.input_json['topic']}\n"
+                                f"目标读者：{run.input_json.get('audience') or '中文读者'}\n"
+                                f"语气：{tone}\n"
+                                f"章节标题：{section.title}\n"
+                                f"章节目标：{section.goal}\n"
+                                f"关键点：{'、'.join(section.key_points)}\n"
+                                f"期望字数：{section.expected_words}\n"
+                                f"{resolved_style.prompt_instruction}\n"
+                                "要求使用二级标题开头，内容具体、有观点、有可操作建议，避免空泛口号。"
+                            ),
+                        }
+                    ],
+                    fallback_text=fallback,
+                ):
+                    markdown += delta.text
+                    await self.events.publish(
+                        run_id=run.id,
+                        event="body.delta",
+                        data={"section_id": section.id, "delta": delta.text},
+                    )
+                word_count = len(markdown)
+                sections.append(
+                    BodySection(
+                        section_id=section.id,
+                        title=section.title,
+                        markdown=markdown,
+                        word_count=word_count,
+                    )
+                )
+                full_parts.append(markdown)
+                full_parts.append("\n\n")
+                await self.events.publish(
+                    run_id=run.id,
+                    event="body.section.completed",
+                    data={"section_id": section.id, "word_count": word_count},
+                )
+            result = BodyResult(sections=sections, full_markdown="".join(full_parts).strip())
+            self._record_agent_audit(
+                run=run,
+                agent_name="body_agent",
+                schema_name="BodyResult",
+                model=model,
+                temperature=0.4,
+            )
+            execution.set_output(
+                output_summary=f"{len(sections)} 个章节",
+                output_data={
+                    "section_count": len(sections),
+                    "character_count": len(result.full_markdown),
+                    "sha256": hashlib.sha256(result.full_markdown.encode("utf-8")).hexdigest(),
+                },
+            )
         return result
 
     async def _plan_assets(
@@ -645,7 +713,6 @@ class ArticleCreationRunner:
         semantic_blocks: list[MarkdownSemanticBlock],
     ) -> VisualAssetPlan:
         model = self.settings.deepseek_model_fast
-        await self._log_agent_start(run, "asset_analysis_agent", model=model)
         resolved_style = await self._ensure_style_context(run)
         profile = resolved_style.profile
         preferred_providers = _preferred_asset_providers(run)
@@ -658,46 +725,62 @@ class ArticleCreationRunner:
             max_slots=max_asset_slots,
         )
         fallback = {"slots": [slot.model_dump() for slot in fallback_slots]}
-        result = await self._complete_schema_json(
-            schema=VisualAssetPlan,
-            model=model,
-            messages=_schema_messages(
-                VisualAssetPlan,
-                (
-                    f"请为中文长文规划 1-{max_asset_slots} 个配图槽位。"
-                    "配图必须绑定具体正文段落，"
-                    "不能只根据标题泛泛规划，也不能把所有图片放在文章顶部或尾部。\n"
-                    f"文章标题：《{selected_title}》\n"
-                    f"大纲：{json.dumps(outline_result.model_dump(), ensure_ascii=False)}\n"
-                    f"正文：{body_result.full_markdown[:6000]}\n"
-                    "可选正文段落锚点："
-                    f"{_semantic_blocks_json(semantic_blocks)}\n"
-                    f"优先 provider：{preferred_providers}\n"
-                    f"{resolved_style.prompt_instruction}"
-                ),
-            ),
-            fallback=fallback,
+        prompt = (
+            f"请为中文长文规划 1-{max_asset_slots} 个配图槽位。"
+            "配图必须绑定具体正文段落，"
+            "不能只根据标题泛泛规划，也不能把所有图片放在文章顶部或尾部。\n"
+            f"文章标题：《{selected_title}》\n"
+            f"大纲：{json.dumps(outline_result.model_dump(), ensure_ascii=False)}\n"
+            f"正文：{body_result.full_markdown[:6000]}\n"
+            "可选正文段落锚点："
+            f"{_semantic_blocks_json(semantic_blocks)}\n"
+            f"优先 provider：{preferred_providers}\n"
+            f"{resolved_style.prompt_instruction}"
         )
-        result = _normalize_visual_asset_plan(result)
-        result = _ensure_preferred_provider_coverage(
-            plan=result,
-            fallback_slots=fallback_slots,
-            preferred_providers=preferred_providers,
-            max_slots=max_asset_slots,
-        )
-        self._record_agent_audit(
+        async with self.agent_logger.observe_agent(
             run=run,
             agent_name="asset_analysis_agent",
-            schema_name="VisualAssetPlan",
+            node_name="asset_analysis_agent",
             model=model,
-            temperature=0.4,
-        )
-        await self._log_agent_completed(
-            run,
-            "asset_analysis_agent",
-            f"{len(result.slots)} 个配图槽",
-            model=model,
-        )
+            provider=_provider_for_model(model),
+            prompt_version=_prompt_version_for_agent(
+                agent_name="asset_analysis_agent",
+                version=self.settings.editorial_prompt_version,
+            ),
+            prompt=prompt,
+            input_data={
+                "selected_title": selected_title,
+                "outline": outline_result.model_dump(),
+                "semantic_block_count": len(semantic_blocks),
+                "preferred_providers": preferred_providers,
+                "max_asset_slots": max_asset_slots,
+            },
+            metadata={"schema_name": "VisualAssetPlan", "temperature": 0.4},
+        ) as execution:
+            result = await self._complete_schema_json(
+                schema=VisualAssetPlan,
+                model=model,
+                messages=_schema_messages(VisualAssetPlan, prompt),
+                fallback=fallback,
+            )
+            result = _normalize_visual_asset_plan(result)
+            result = _ensure_preferred_provider_coverage(
+                plan=result,
+                fallback_slots=fallback_slots,
+                preferred_providers=preferred_providers,
+                max_slots=max_asset_slots,
+            )
+            self._record_agent_audit(
+                run=run,
+                agent_name="asset_analysis_agent",
+                schema_name="VisualAssetPlan",
+                model=model,
+                temperature=0.4,
+            )
+            execution.set_output(
+                output_summary=f"{len(result.slots)} 个配图槽",
+                output_data=result.model_dump(),
+            )
         return result
 
     async def _generate_assets(
@@ -707,25 +790,52 @@ class ArticleCreationRunner:
         asset_plan: VisualAssetPlan,
     ) -> tuple[list[dict[str, Any]], list[AssetPlacementResult]]:
         model = "multi-provider-asset-orchestrator"
-        await self._log_agent_start(run, "asset_generation_agent", model=model)
-        results, placements = await self.asset_orchestrator.generate_assets(
-            run=run,
-            article=article,
-            asset_plan=asset_plan,
+        asset_plan_payload = _asset_plan_log_payload(asset_plan)
+        prompt = (
+            "根据已批准的 VisualAssetPlan 调度多素材 provider 生成、下载或渲染配图，"
+            "并返回可写入文章正文的 AssetPlacementResult 列表。"
         )
-        self._record_agent_audit(
+        async with self.agent_logger.observe_agent(
             run=run,
             agent_name="asset_generation_agent",
-            schema_name="AssetPlacementResult[]",
+            node_name="asset_generation_agent",
             model=model,
-            temperature=0.0,
-        )
-        await self._log_agent_completed(
-            run,
-            "asset_generation_agent",
-            f"{len(results)} 个素材",
-            model=model,
-        )
+            provider=_provider_for_model(model),
+            prompt_version=_prompt_version_for_agent(
+                agent_name="asset_generation_agent",
+                version=self.settings.editorial_prompt_version,
+            ),
+            prompt=prompt,
+            input_data={
+                "asset_plan": asset_plan_payload,
+                "article_id": article.id,
+            },
+            metadata={"schema_name": "AssetPlacementResult[]", "temperature": 0.0},
+        ) as execution:
+            results, placements = await self.asset_orchestrator.generate_assets(
+                run=run,
+                article=article,
+                asset_plan=asset_plan,
+            )
+            self._record_agent_audit(
+                run=run,
+                agent_name="asset_generation_agent",
+                schema_name="AssetPlacementResult[]",
+                model=model,
+                temperature=0.0,
+            )
+            execution.set_output(
+                output_summary=f"{len(results)} 个素材",
+                output_data={
+                    "asset_count": len(results),
+                    "providers": [
+                        item.get("provider")
+                        for item in results
+                        if isinstance(item, dict) and item.get("provider")
+                    ],
+                    "placement_count": len(placements),
+                },
+            )
         return results, placements
 
     async def _create_version(
@@ -1058,55 +1168,6 @@ class ArticleCreationRunner:
         }
         run.state_json = {**state, "agent_audit": audit}
 
-    async def _log_agent_start(
-        self,
-        run: ArticleRun,
-        agent_name: str,
-        model: str | None = None,
-    ) -> None:
-        self.session.add(
-            AgentExecutionLog(
-                id=new_prefixed_id("aglog"),
-                run_id=run.id,
-                user_id=run.user_id,
-                agent_name=agent_name,
-                node_name=agent_name,
-                status="running",
-                input_summary=run.input_json.get("topic"),
-                model=model,
-            )
-        )
-        await self.events.publish(
-            run_id=run.id,
-            event="agent.started",
-            data={"agent_name": agent_name, "agent_index": _agent_index(agent_name)},
-        )
-
-    async def _log_agent_completed(
-        self,
-        run: ArticleRun,
-        agent_name: str,
-        output_summary: str,
-        model: str | None = None,
-    ) -> None:
-        self.session.add(
-            AgentExecutionLog(
-                id=new_prefixed_id("aglog"),
-                run_id=run.id,
-                user_id=run.user_id,
-                agent_name=agent_name,
-                node_name=agent_name,
-                status="completed",
-                output_summary=output_summary,
-                model=model,
-            )
-        )
-        await self.events.publish(
-            run_id=run.id,
-            event="agent.completed",
-            data={"agent_name": agent_name, "agent_index": _agent_index(agent_name)},
-        )
-
     async def _mark_failed(self, *, run_id: str, error: Exception) -> None:
         run = await self.session.get(ArticleRun, run_id)
         if run is None:
@@ -1301,6 +1362,23 @@ def _reader_emotion_for_style(profile: ArticleStyleProfile) -> str:
         "case_review": "看懂案例，也知道如何迁移",
         "light_social": "轻松理解，没有压力",
     }.get(profile.id, "被理解，并看到行动路径")
+
+
+def _asset_plan_log_payload(asset_plan: Any) -> dict[str, Any]:
+    if isinstance(asset_plan, BaseModel):
+        return asset_plan.model_dump()
+
+    slots = []
+    for slot in getattr(asset_plan, "slots", []):
+        if isinstance(slot, BaseModel):
+            slots.append(slot.model_dump())
+        elif isinstance(slot, dict):
+            slots.append(dict(slot))
+        elif hasattr(slot, "__dict__"):
+            slots.append(dict(vars(slot)))
+        else:
+            slots.append({"value": str(slot)})
+    return {"slots": slots}
 
 
 def _schema_messages(schema: type[BaseModel], task: str) -> list[dict[str, str]]:

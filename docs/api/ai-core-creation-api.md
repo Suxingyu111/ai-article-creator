@@ -407,8 +407,9 @@ const source = new EventSource(`/api/articles/runs/${runId}/events?follow=true`,
 | `hitl.required` | 任务进入用户确认等待阶段，`data.hitl_type` 为 `title` 或 `outline`。 |
 | `hitl.waiting` | 兼容旧前端的确认等待事件，字段与 `hitl.required` 一致。 |
 | `hitl.resumed` | 用户确认标题/大纲，或 `auto` 模式下系统自动确认后，任务继续执行。 |
-| `agent.started` | 某个智能体开始执行，包含 `agent_name` 和 `agent_index`。 |
-| `agent.completed` | 某个智能体执行完成，包含 `agent_name` 和 `agent_index`。 |
+| `agent.started` | 某个智能体开始执行，包含 `agent_name`、`agent_index`、`log_id` 和 `status=RUNNING`。 |
+| `agent.completed` | 某个智能体执行完成，包含 `agent_name`、`agent_index`、`log_id`、`status=SUCCESS` 和 `duration_ms`。 |
+| `agent.failed` | 某个智能体执行失败，包含 `agent_name`、`agent_index`、`log_id`、`status=FAILED`、`duration_ms`、`error_code` 和脱敏后的 `error_message`。 |
 | `editorial.brief.created` | Editorial Intelligence Layer 已生成文章编辑总纲，包含读者痛点、内容承诺、平台和语气约束。 |
 | `title.candidates.created` | 标题候选已生成。 |
 | `editorial.title.checked` | 标题质量门完成，包含 `score`、`passed`、`issue_codes`、`repair_suggestions`。 |
@@ -509,6 +510,202 @@ Editorial Intelligence Layer 的中间状态会写入 `ArticleRun.state_json`，
 ```
 
 `prompt_version` 对应后端 `backend/app/ai/prompts/*_v1.md` 模板文件；`prompt_hash` 用于在质量回归或线上排障时确认本次运行使用的是哪一版提示词契约。
+
+## 智能体执行日志接口
+
+### `GET /api/articles/runs/{run_id}/agent-logs`
+
+按创作任务查询 5 个主智能体的结构化执行日志。该接口用于工作台耗时展示、任务详情排障和管理后台查看。
+
+权限要求：
+
+- 必须登录。
+- 普通用户只能查询自己的任务。
+- 管理员可以查询任意任务。
+- 默认不返回内部 prompt、结构化 input/output payload。即使管理员传 `include_payload=true`，返回内容也已经过服务端脱敏和截断。
+
+查询参数：
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `include_payload` | boolean | 否 | `false` | 是否返回 `prompt`、`input_data`、`output_data` 和 `metadata_json`。普通用户不会返回内部 prompt。 |
+| `status` | string | 否 | 无 | 可选 `RUNNING`、`SUCCESS`、`FAILED`。 |
+| `agent_name` | string | 否 | 无 | 可按 `title_agent`、`outline_agent`、`body_agent`、`asset_analysis_agent`、`asset_generation_agent` 过滤。 |
+
+成功响应示例：
+
+```json
+{
+  "run_id": "run_123",
+  "summary": {
+    "total_agents": 5,
+    "running_count": 0,
+    "success_count": 5,
+    "failed_count": 0,
+    "total_duration_ms": 128000,
+    "slowest_agent": "body_agent",
+    "first_started_at": "2026-05-22T10:00:00Z",
+    "last_finished_at": "2026-05-22T10:02:08Z"
+  },
+  "items": [
+    {
+      "id": "aglog_123",
+      "run_id": "run_123",
+      "agent_name": "title_agent",
+      "node_name": "title_agent",
+      "attempt": 1,
+      "status": "SUCCESS",
+      "start_time": "2026-05-22T10:00:00Z",
+      "end_time": "2026-05-22T10:00:03Z",
+      "duration_ms": 3000,
+      "model": "deepseek-chat",
+      "provider": "deepseek",
+      "prompt_version": "title_agent_v1",
+      "prompt_hash": "sha256:...",
+      "input_summary": "AI 如何改变个人知识管理",
+      "output_summary": "推荐标题",
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "cost_usd": null,
+      "error_code": null,
+      "error_message": null,
+      "created_at": "2026-05-22T10:00:00Z",
+      "updated_at": "2026-05-22T10:00:03Z"
+    }
+  ]
+}
+```
+
+错误响应：
+
+| HTTP | `code` | 说明 |
+| --- | --- | --- |
+| 401 | `unauthenticated` | 未登录。 |
+| 404 | `run_not_found` | 任务不存在或无权访问。 |
+| 422 | FastAPI validation error | 查询参数类型非法。 |
+
+前端 TypeScript 类型建议：
+
+```ts
+export type AgentExecutionStatus = 'RUNNING' | 'SUCCESS' | 'FAILED'
+
+export interface AgentExecutionLogItem {
+  id: string
+  run_id: string
+  agent_name: string
+  node_name: string
+  attempt: number
+  status: AgentExecutionStatus
+  start_time: string
+  end_time: string | null
+  duration_ms: number | null
+  model: string | null
+  provider: string | null
+  prompt_version: string | null
+  prompt_hash: string | null
+  input_summary: string | null
+  output_summary: string | null
+  prompt_tokens: number | null
+  completion_tokens: number | null
+  cost_usd: string | null
+  error_code: string | null
+  error_message: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface AgentExecutionLogSummary {
+  total_agents: number
+  running_count: number
+  success_count: number
+  failed_count: number
+  total_duration_ms: number
+  slowest_agent: string | null
+  first_started_at: string | null
+  last_finished_at: string | null
+}
+
+export interface AgentExecutionLogResponse {
+  run_id: string
+  summary: AgentExecutionLogSummary
+  items: AgentExecutionLogItem[]
+}
+```
+
+## 管理端智能体统计接口
+
+### `GET /api/admin/agent-metrics`
+
+按时间窗口统计智能体执行次数、成功率、失败率、耗时、token、成本和错误分布。该接口使用 Redis cache-aside 缓存，默认缓存 1 小时；`refresh=true` 可以绕过缓存重新计算。
+
+权限要求：
+
+- 仅管理员可访问。
+
+查询参数：
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `from` | datetime | 否 | 最近 24 小时 | 统计开始时间。 |
+| `to` | datetime | 否 | 当前时间 | 统计结束时间。 |
+| `agent_name` | string | 否 | 无 | 只统计某个智能体。 |
+| `status` | string | 否 | 无 | 可选 `RUNNING`、`SUCCESS`、`FAILED`。 |
+| `granularity` | string | 否 | `none` | 预留参数，可选 `none`、`hour`、`day`。 |
+| `refresh` | boolean | 否 | `false` | 是否跳过 Redis 缓存并重新聚合。 |
+
+成功响应示例：
+
+```json
+{
+  "window": {
+    "from": "2026-05-22T09:00:00Z",
+    "to": "2026-05-22T11:00:00Z",
+    "cache_hit": false,
+    "cache_ttl_seconds": 3600,
+    "cache_unavailable": false
+  },
+  "overall": {
+    "execution_count": 2,
+    "success_count": 1,
+    "failed_count": 1,
+    "success_rate": 0.5,
+    "failure_rate": 0.5,
+    "avg_duration_ms": 3500,
+    "max_duration_ms": 5000,
+    "total_duration_ms": 7000,
+    "prompt_tokens": 400,
+    "completion_tokens": 40,
+    "cost_usd": "0.003000"
+  },
+  "by_agent": [
+    {
+      "agent_name": "body_agent",
+      "execution_count": 1,
+      "success_count": 0,
+      "failed_count": 1,
+      "success_rate": 0,
+      "avg_duration_ms": 5000,
+      "max_duration_ms": 5000,
+      "cost_usd": "0.002000"
+    }
+  ],
+  "errors": [
+    {
+      "agent_name": "body_agent",
+      "error_code": "model_timeout",
+      "count": 1
+    }
+  ]
+}
+```
+
+错误响应：
+
+| HTTP | `code` | 说明 |
+| --- | --- | --- |
+| 401 | `unauthenticated` | 未登录。 |
+| 403 | `forbidden` | 当前账号不是管理员。 |
+| 422 | FastAPI validation error | 时间范围或参数类型非法。 |
 
 ## 文章管理接口
 
@@ -1066,6 +1263,12 @@ interface ArticleAsset {
 | `EDITORIAL_MIN_FINAL_SCORE` | `75` | 最终文章质量门通过分。 |
 | `EDITORIAL_PROMPT_VERSION` | `v1` | 当前 editorial prompt/schema 审计版本。 |
 | `EDITORIAL_EVAL_MODE` | `disabled` | 本地评估模式，支持 `disabled`、`sample`、`full`。 |
+| `AGENT_EXECUTION_LOG_ENABLED` | `true` | 是否启用智能体结构化执行日志。 |
+| `AGENT_EXECUTION_LOG_PAYLOAD_ENABLED` | `true` | 是否记录脱敏后的结构化 input/output payload。 |
+| `AGENT_EXECUTION_LOG_PROMPT_ENABLED` | `true` | 是否记录脱敏和截断后的 prompt。 |
+| `AGENT_EXECUTION_LOG_MAX_PROMPT_BYTES` | `20480` | 单条日志 prompt 最大字节数，超出后截断。 |
+| `AGENT_EXECUTION_LOG_MAX_JSON_BYTES` | `65536` | 单条日志 JSON payload 最大字节数，超出后保存摘要、hash 和预览。 |
+| `AGENT_METRICS_CACHE_TTL_SECONDS` | `3600` | 管理端智能体统计 Redis 缓存过期时间。 |
 | `ASSET_DERIVATIVES_ENABLED` | `false` | 是否启用素材派生格式生成预留开关。 |
 | `ASSET_STORAGE_BACKEND` | `local` | `local` 或 `tencent_cos`。 |
 | `COS_SECRET_ID` / `COS_SECRET_KEY` | `null` | 腾讯云 COS 凭证。 |

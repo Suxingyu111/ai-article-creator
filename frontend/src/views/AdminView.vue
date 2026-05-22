@@ -8,10 +8,12 @@ import {
   disableAdminUser,
   enableAdminUser,
   grantAdminMembership,
+  loadAdminAgentMetrics,
   loadAdminMembershipUsage,
   loadAdminStripeWebhookFailures,
   listAdminUsers,
   revokeAdminMembership,
+  type AdminAgentMetricsResponse,
   type AdminMembershipUsageSummaryItem,
   type AdminStripeWebhookFailure,
   type AdminUserListItem,
@@ -21,19 +23,22 @@ import AppShell from '../layouts/AppShell.vue'
 const users = ref<AdminUserListItem[]>([])
 const usageSummary = ref<AdminMembershipUsageSummaryItem[]>([])
 const webhookFailures = ref<AdminStripeWebhookFailure[]>([])
+const agentMetrics = ref<AdminAgentMetricsResponse | null>(null)
 const loading = ref(false)
 
 async function loadUsers() {
   loading.value = true
   try {
-    const [response, usage, failures] = await Promise.all([
+    const [response, usage, failures, metrics] = await Promise.all([
       listAdminUsers(),
       loadAdminMembershipUsage(),
       loadAdminStripeWebhookFailures(),
+      loadAdminAgentMetrics(),
     ])
     users.value = response.items
     usageSummary.value = usage.summary
     webhookFailures.value = failures.items
+    agentMetrics.value = metrics
   } finally {
     loading.value = false
   }
@@ -74,6 +79,12 @@ async function revokeLatestMembership(user: AdminUserListItem) {
   await loadUsers()
 }
 
+function formatDuration(durationMs?: number | null) {
+  if (!durationMs) return '-'
+  if (durationMs < 1000) return `${durationMs}ms`
+  return `${(durationMs / 1000).toFixed(1)}s`
+}
+
 onMounted(loadUsers)
 </script>
 
@@ -112,6 +123,16 @@ onMounted(loadUsers)
         <span>Webhook 失败</span>
         <strong>{{ webhookFailures.length }}</strong>
         <small>需人工复核</small>
+      </article>
+      <article class="metric-card">
+        <span>Agent 成功率</span>
+        <strong>{{ Math.round((agentMetrics?.overall.success_rate ?? 0) * 100) }}%</strong>
+        <small>{{ agentMetrics?.overall.execution_count ?? 0 }} 次执行</small>
+      </article>
+      <article class="metric-card">
+        <span>Agent 平均耗时</span>
+        <strong>{{ formatDuration(agentMetrics?.overall.avg_duration_ms) }}</strong>
+        <small>缓存 {{ agentMetrics?.window.cache_hit ? '命中' : '未命中' }}</small>
       </article>
     </div>
 
@@ -180,6 +201,28 @@ onMounted(loadUsers)
           <el-table-column prop="event_type" label="事件" min-width="180" />
           <el-table-column prop="error_message" label="错误" min-width="220" />
           <el-table-column prop="updated_at" label="更新时间" min-width="180" />
+        </el-table>
+      </section>
+
+      <section class="panel">
+        <div class="panel-heading">
+          <h3>智能体耗时</h3>
+          <small>按 Agent 聚合的执行耗时、成功率和成本</small>
+        </div>
+        <el-table :data="agentMetrics?.by_agent ?? []" size="small" empty-text="暂无智能体日志">
+          <el-table-column prop="agent_name" label="智能体" min-width="160" />
+          <el-table-column prop="execution_count" label="次数" width="80" align="right" />
+          <el-table-column label="成功率" width="100" align="right">
+            <template #default="{ row }">
+              {{ Math.round(row.success_rate * 100) }}%
+            </template>
+          </el-table-column>
+          <el-table-column label="平均耗时" width="120" align="right">
+            <template #default="{ row }">
+              {{ formatDuration(row.avg_duration_ms) }}
+            </template>
+          </el-table-column>
+          <el-table-column prop="cost_usd" label="成本 USD" width="120" align="right" />
         </el-table>
       </section>
     </div>

@@ -17,6 +17,7 @@ from app.models.enums import (
     UserStatus,
 )
 from app.models.events import RunEvent
+from app.models.observability import AgentExecutionLog
 from app.models.users import User
 from app.services.auth import AuthService
 from app.workflows.article_creation.runner import ArticleCreationRunner
@@ -137,6 +138,13 @@ async def test_article_creation_runner_auto_mode_completes_article_without_hitl_
                 )
             ).scalars()
         )
+        agent_logs = (
+            await session.execute(
+                select(AgentExecutionLog)
+                .where(AgentExecutionLog.run_id == run_id)
+                .order_by(AgentExecutionLog.start_time.asc())
+            )
+        ).scalars().all()
 
     assert run is not None
     assert article is not None
@@ -217,6 +225,19 @@ async def test_article_creation_runner_auto_mode_completes_article_without_hitl_
     assert "editorial.final.checked" in event_names
     assert "run.completed" == event_names[-1]
     assert "hitl.required" not in event_names
+    assert [log.agent_name for log in agent_logs] == [
+        "title_agent",
+        "outline_agent",
+        "body_agent",
+        "asset_analysis_agent",
+        "asset_generation_agent",
+    ]
+    assert {log.status for log in agent_logs} == {"SUCCESS"}
+    assert all(log.start_time is not None for log in agent_logs)
+    assert all(log.end_time is not None for log in agent_logs)
+    assert all(log.duration_ms is not None for log in agent_logs)
+    assert all(log.prompt_hash and log.prompt_hash.startswith("sha256:") for log in agent_logs)
+    assert all(log.attempt == 1 for log in agent_logs)
 
     await engine.dispose()
 
