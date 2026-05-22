@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import select
@@ -14,12 +16,24 @@ from app.models.billing import QuotaBalance, UserEntitlement
 from app.models.users import User
 from app.services.asset_selection import AssetSelector
 from app.services.images.base import GeneratedAssetPayload, ImageServiceContext, StoredAsset
+from app.services.images.parallel import ParallelAssetGenerator
 from app.services.images.quality import VisionQualityGate, VisualQualityGate
 from app.services.images.registry import ImageServiceRegistry, build_default_image_service_registry
 from app.services.images.storage import build_asset_storage_service
 from app.services.images.strategy import ImageServiceStrategy
 from app.services.membership import MembershipPolicyService
 from app.services.run_events import RunEventPublisher
+
+
+@dataclass(frozen=True)
+class GeneratedSlotAsset:
+    slot: VisualSlotPlan
+    payload: GeneratedAssetPayload
+    stored: StoredAsset
+    asset_id: str
+    decision_reason: str
+    fallback_chain: list[str]
+    failures: list[dict[str, Any]]
 
 
 def _max_asset_slots_for_run(run: ArticleRun, settings: Settings) -> int:
@@ -76,22 +90,83 @@ class VisualAssetOrchestrator:
         placements: list[AssetPlacementResult] = []
         used_source_urls: set[str] = set()
         max_asset_slots = _max_asset_slots_for_run(run, self.settings)
+        slots = list(asset_plan.slots[:max_asset_slots])
+        concurrency_limit = max(1, self.settings.asset_generation_max_concurrency)
+        await self.events.publish(
+            run_id=run.id,
+            event="asset.parallel.started",
+            data={"slot_count": len(slots), "concurrency_limit": concurrency_limit},
+        )
 
-        for slot in asset_plan.slots[:max_asset_slots]:
-            generated = await self._generate_slot(
+        parallel_generator = ParallelAssetGenerator(concurrency_limit=concurrency_limit)
+        source_lock = asyncio.Lock()
+
+        async def generate_one(slot: VisualSlotPlan):
+            return await self._generate_slot(
                 run=run,
                 article=article,
                 slot=slot,
                 context=context,
                 used_source_urls=used_source_urls,
+                source_lock=source_lock,
             )
-            if generated is None:
+
+        outcomes = await parallel_generator.generate_slots(slots=slots, generate_slot=generate_one)
+
+        failed_count = 0
+        for outcome in outcomes:
+            slot = outcome.slot
+            generated = outcome.result
+            error = outcome.error
+            if error is not None:
+                failed_count += 1
+                await self.events.publish(
+                    run_id=run.id,
+                    event="asset.slot.failed",
+                    data={
+                        "slot_id": slot.slot_id,
+                        "error_code": getattr(error, "code", "asset_slot_failed"),
+                        "error_message": str(error),
+                    },
+                )
                 continue
-            result, placement, source_url = generated
+            if generated is None:
+                failed_count += 1
+                await self.events.publish(
+                    run_id=run.id,
+                    event="asset.slot.failed",
+                    data={"slot_id": slot.slot_id, "error_code": "asset_slot_skipped"},
+                )
+                continue
+            if isinstance(generated, GeneratedSlotAsset):
+                result, placement, source_url = await self._persist_asset_and_placement(
+                    run=run,
+                    article=article,
+                    slot=generated.slot,
+                    payload=generated.payload,
+                    stored=generated.stored,
+                    asset_id=generated.asset_id,
+                    decision_reason=generated.decision_reason,
+                    fallback_chain=generated.fallback_chain,
+                    failures=generated.failures,
+                )
+            else:
+                result, placement, source_url = generated
             if source_url:
                 used_source_urls.add(source_url)
             results.append(result)
             placements.append(placement)
+
+        await self.events.publish(
+            run_id=run.id,
+            event="asset.parallel.completed",
+            data={
+                "slot_count": len(slots),
+                "asset_count": len(results),
+                "failed_count": failed_count,
+                "concurrency_limit": concurrency_limit,
+            },
+        )
 
         await self.events.publish(
             run_id=run.id,
@@ -115,7 +190,8 @@ class VisualAssetOrchestrator:
         slot: VisualSlotPlan,
         context: ImageServiceContext,
         used_source_urls: set[str],
-    ) -> tuple[dict[str, Any], AssetPlacementResult, str | None] | None:
+        source_lock: asyncio.Lock,
+    ) -> GeneratedSlotAsset | None:
         decision = self.strategy.decide(slot=slot, context=context)
         await self.events.publish(
             run_id=run.id,
@@ -173,12 +249,24 @@ class VisualAssetOrchestrator:
                         "count": len(candidates),
                     },
                 )
-                ranked = self.selector.rank_candidates(
-                    slot=active_slot,
-                    candidates=candidates,
-                    used_source_urls=used_source_urls,
-                )
-                selected = ranked[0]
+                async with source_lock:
+                    ranked = self.selector.rank_candidates(
+                        slot=active_slot,
+                        candidates=candidates,
+                        used_source_urls=used_source_urls,
+                    )
+                    selected = ranked[0]
+                    quality_result = self.quality_gate.check(
+                        slot=active_slot,
+                        selected=selected,
+                        used_source_urls=used_source_urls,
+                    )
+                    if (
+                        selected.assessment.passed
+                        and quality_result.passed
+                        and selected.candidate.source_url
+                    ):
+                        used_source_urls.add(selected.candidate.source_url)
                 await self.events.publish(
                     run_id=run.id,
                     event="asset.candidates.scored",
@@ -209,11 +297,6 @@ class VisualAssetOrchestrator:
                         ranked_next=decision.fallback_chain[attempt_index:],
                     )
                     continue
-                quality_result = self.quality_gate.check(
-                    slot=active_slot,
-                    selected=selected,
-                    used_source_urls=used_source_urls,
-                )
                 await self.events.publish(
                     run_id=run.id,
                     event="asset.quality.checked",
@@ -328,9 +411,7 @@ class VisualAssetOrchestrator:
                         "storage_url": stored.storage_url,
                     },
                 )
-                return await self._persist_asset_and_placement(
-                    run=run,
-                    article=article,
+                return GeneratedSlotAsset(
                     slot=active_slot,
                     payload=payload,
                     stored=stored,
@@ -518,7 +599,13 @@ class VisualAssetOrchestrator:
             author_name=payload.author_name,
             author_url=payload.author_url,
             storage_url=stored.storage_url,
-            metadata_json=metadata,
+            metadata_json={
+                **metadata,
+                "parallel_generation": {
+                    "concurrency_limit": self.settings.asset_generation_max_concurrency,
+                    "slot_id": slot.slot_id,
+                },
+            },
         )
         self.session.add(asset)
         await self.session.flush()

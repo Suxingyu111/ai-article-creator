@@ -119,26 +119,12 @@ class ArticleCreationRunner:
         self.visual_narrative_gate = VisualNarrativeGate()
         self.final_editorial_quality_gate = FinalEditorialQualityGate()
         self.repair_policy = RepairPolicy(max_attempts=settings.editorial_max_repair_attempts)
+        from app.workflows.article_creation.orchestrator import ArticleCreationOrchestrator
+
+        self.orchestrator = ArticleCreationOrchestrator(runtime=self)
 
     async def run(self, run_id: str) -> None:
-        run = await self._get_run(run_id)
-        if run.status in TERMINAL_STATUSES:
-            return
-        article = await self._get_article(run.article_id)
-
-        try:
-            if run.status == RunStatus.created.value:
-                await self._run_title_phase(run, article)
-            if run.status == RunStatus.running.value:
-                await self._run_outline_phase(run)
-            if run.status == RunStatus.generating_body.value:
-                await self._run_body_and_asset_phase(run, article)
-            if run.status == RunStatus.generating_assets.value:
-                await self._run_asset_generation_phase(run, article)
-        except Exception as exc:
-            await self.session.rollback()
-            await self._mark_failed(run_id=run_id, error=exc)
-            raise
+        await self.orchestrator.run(run_id)
 
     async def _run_title_phase(self, run: ArticleRun, article: Article) -> None:
         await self._set_status(run, RunStatus.running)

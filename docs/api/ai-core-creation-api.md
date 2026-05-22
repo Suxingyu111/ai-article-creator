@@ -429,7 +429,10 @@ const source = new EventSource(`/api/articles/runs/${runId}/events?follow=true`,
 | `asset.plan.updated` | 用户要求 AI 重拟或调整待审配图方案。 |
 | `asset.plan.resumed` | 用户确认配图方案，任务继续进入素材生成。 |
 | `asset.slot.disabled` | 用户在配图方案审阅中禁用了部分槽位。 |
+| `asset.parallel.started` | 并行配图批次开始，包含 `slot_count` 和 `concurrency_limit`。 |
+| `asset.parallel.completed` | 并行配图批次完成，包含 `slot_count`、`asset_count`、`failed_count` 和 `concurrency_limit`。 |
 | `asset.slot.started` | 某个配图槽开始处理，包含 `slot_id`、`section_id`、`target_block_id` 和 `provider`。 |
+| `asset.slot.failed` | 某个配图槽在并发执行中失败或被跳过，包含 `slot_id`、`error_code` 和可选 `error_message`。 |
 | `asset.strategy.decided` | 多来源配图策略器已完成 provider 决策，包含 `selected_provider`、`fallback_chain` 和 `reason`。 |
 | `asset.policy.loaded` | 当前配图槽已加载 provider/fallback 策略，包含 `visual_type` 和最终 `fallback_chain`。 |
 | `asset.provider.started` | 开始尝试某个 provider，包含 `slot_id`、`provider` 和 `attempt_index`。 |
@@ -1277,6 +1280,8 @@ interface ArticleAsset {
 | `COS_ASSET_PREFIX` | `article-assets` | COS 对象 key 前缀。 |
 | `MAX_ASSET_BYTES` | `8388608` | 单个素材最大字节数。 |
 | `MAX_ASSET_SLOTS_PER_ARTICLE` | `5` | 单篇文章默认最大自动配图槽位数。 |
+| `ASSET_GENERATION_MAX_CONCURRENCY` | `3` | 单篇文章配图 slot 最大并发数。设置为 `1` 时退回串行执行。 |
+| `ASSET_SLOT_FAILURE_POLICY` | `skip_and_continue` | 单个配图槽失败后的处理策略。当前支持失败槽跳过并继续其他槽。 |
 | `GENERATED_ASSETS_DIR` | `generated-assets` | 后端保存下载图片和生成 SVG 的本地目录。相对路径按 API 进程工作目录解析。 |
 | `GENERATED_ASSETS_URL_PATH` | `/generated-assets` | 生成素材的公开访问路径，FastAPI 会挂载为静态文件服务。 |
 | `ASSET_DOWNLOAD_TIMEOUT_SECONDS` | `30` | Pexels 搜索和图片下载超时时间。 |

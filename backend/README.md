@@ -111,7 +111,7 @@ cp .env.example .env
 | --- | --- | --- |
 | Provider 策略 | `IMAGE_PROVIDER_POLICY_CONFIG`、`IMAGE_FALLBACK_POLICY_CONFIG` | 可填 JSON/YAML 字符串或配置路径，用于控制 provider 启停、成本层级、必需配置和按 `visual_type` 的 fallback chain。 |
 | 本地 mock | `ASSET_PROVIDER_MOCK_MODE` | 设为 `true` 时不调用第三方 API，生成本地可验证素材，适合浏览器验收。 |
-| 素材限制 | `MAX_ASSET_BYTES`、`MAX_ASSET_SLOTS_PER_ARTICLE`、`ASSET_QUALITY_GATE_ENABLED`、`ASSET_DERIVATIVES_ENABLED` | 控制下载大小、素材槽位、质量门和衍生图开关。 |
+| 素材限制 | `MAX_ASSET_BYTES`、`MAX_ASSET_SLOTS_PER_ARTICLE`、`ASSET_GENERATION_MAX_CONCURRENCY`、`ASSET_SLOT_FAILURE_POLICY`、`ASSET_QUALITY_GATE_ENABLED`、`ASSET_DERIVATIVES_ENABLED` | 控制下载大小、素材槽位、并行配图并发上限、单槽失败策略、质量门和衍生图开关。 |
 | 图库 | `PEXELS_API_KEY`、`UNSPLASH_ACCESS_KEY`、`PIXABAY_API_KEY`、`OPENVERSE_CLIENT_ID`、`OPENVERSE_CLIENT_SECRET` | 需要真实图库素材时按 provider 申请并填写；Openverse 认证是可选项。 |
 | 图库基础 URL | `PEXELS_API_BASE_URL`、`UNSPLASH_API_BASE_URL`、`PIXABAY_API_BASE_URL`、`OPENVERSE_API_BASE_URL` | 默认使用官方 API，一般不需要改。 |
 | 图库安全和授权 | `UNSPLASH_CONTENT_FILTER`、`UNSPLASH_DOWNLOAD_TRACKING_ENABLED`、`PIXABAY_SAFESEARCH`、`OPENVERSE_ALLOWED_LICENSES` | 保持默认即可；生产如有版权策略可收紧。 |
@@ -122,6 +122,7 @@ cp .env.example .env
 | 表情包 | `GIPHY_API_KEY`、`GIPHY_API_BASE_URL`、`IMGFLIP_API_BASE_URL`、`IMGFLIP_USERNAME`、`IMGFLIP_PASSWORD`、`LOCAL_MEME_TEMPLATE_DIR` | 需要 GIPHY 或 Imgflip 时填写对应账号；本地模板目录默认 `backend/assets/meme-templates`。 |
 
 - `ASSET_PROVIDER_MOCK_MODE=true` 时，所有 provider 会生成本地可验证 SVG，不调用外部 API，适合本地浏览器验收。
+- `ASSET_GENERATION_MAX_CONCURRENCY=1` 时配图槽按串行方式执行；默认 `3` 会在不同配图槽之间并发执行 provider I/O 和素材存储，最终 `Asset` 落库仍按 slot 顺序归并。
 - `ASSET_STORAGE_BACKEND=local` 时素材写入 `GENERATED_ASSETS_DIR` 并通过 `/generated-assets` 访问。
 - `ASSET_STORAGE_BACKEND=tencent_cos` 时需要配置 `COS_SECRET_ID`、`COS_SECRET_KEY`、`COS_REGION`、`COS_BUCKET` 和 `COS_PUBLIC_BASE_URL`，最终素材会统一上传腾讯云 COS。
 - 系统只上传最终选中的素材，不会把所有搜索候选都持久化。

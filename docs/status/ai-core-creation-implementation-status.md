@@ -335,6 +335,22 @@
   - 浏览器最终验收使用隔离 SQLite 后端、`DEEPSEEK_API_KEY=`、`OPENAI_API_KEY=`、`ARTICLE_GENERATION_DISPATCH_MODE=local`、`ASSET_PROVIDER_MOCK_MODE=true`、`MAX_ASSET_SLOTS_PER_ARTICLE=3` 和 Vite 前端完成管理员注册/登录、新建自动生成任务、等待 5 个智能体完成、工作台耗时展示、任务日志接口查询和管理后台统计页展示。
   - 浏览器验收任务 `run_5440dff1f30948dc915f1ef48eb869b8` 已完成，`GET /api/articles/runs/{run_id}/agent-logs?include_payload=true` 返回 5 条日志、`success_count=5`、`failed_count=0`、每条日志均包含 `start_time`、`end_time`、`duration_ms` 和 `prompt_hash`；`GET /api/admin/agent-metrics?refresh=true` 返回累计 10 次智能体执行、整体成功率 100%，按 5 个 Agent 聚合展示平均耗时。
   - 浏览器验收截图和摘要保存在 `output/playwright/agent-execution-logs/`：`01-workspace-agent-durations.png`、`02-admin-agent-metrics.png`、`03-agent-logs-api-response.png`、`browser-validation-summary.json`；浏览器 console error/warning 为空。
+- 2026-05-22 多智能体编排重构与并行配图实现补充：
+  - 根据 `docs/design/article-agent-orchestration-refactor-design.md` 的 `Approved` 范围完成 5 个主智能体拆分，新增 `TitleAgent`、`OutlineAgent`、`BodyAgent`、`AssetAnalysisAgent`、`AssetGenerationAgent` 和 `ArticleAgentRegistry`。
+  - 新增 `ArticleCreationOrchestrator` 接管标题、大纲、正文、配图分析、配图生成、HITL 暂停/恢复、文章版本创建和失败收尾；`ArticleCreationRunner` 保留为 worker 兼容入口并委托编排器执行。
+  - 新增 `RunEventStreamService` 和 `SSEEventFormatter`，将鉴权、历史事件快照、`follow=true` 短会话轮询、heartbeat、`Last-Event-ID` 续传和 SSE 帧格式从路由层封装到流服务。
+  - 新增 `WorkflowEventContext` 与 `ArticleRunEventName` 事件常量，作为后续统一事件 schema 和前端类型生成的基础。
+  - 新增 `ParallelAssetGenerator`，`VisualAssetOrchestrator` 现在按 `ASSET_GENERATION_MAX_CONCURRENCY` 使用 `asyncio.Semaphore` 并行执行不同配图槽；默认并发为 3，设置为 1 可回退串行。
+  - 配图并发实现保留单 slot 内 provider fallback 串行，候选来源去重使用 `asyncio.Lock` 保护；并发 task 只完成 provider I/O、质量门、素材 payload 生成和统一存储，最终 `Asset` 落库、会员用量记录和正文插图归并按 slot 原始顺序执行。
+  - `RunEventPublisher.publish()` 增加异步锁，避免并行事件写入时 `article_run_events.sequence` 竞争；新增 `asset.parallel.started`、`asset.parallel.completed` 和 `asset.slot.failed` SSE 事件。
+  - 新增配置 `ASSET_GENERATION_MAX_CONCURRENCY` 与 `ASSET_SLOT_FAILURE_POLICY`，并同步更新 `backend/.env.example`、`backend/README.md` 和 `docs/api/ai-core-creation-api.md`。
+  - 新增后端测试 `backend/tests/test_article_agent_orchestration_refactor.py`、`backend/tests/test_run_event_stream_service.py` 和 `backend/tests/test_parallel_asset_generation.py`，覆盖 5 Agent 注册、runner 编排器委托、SSE 帧格式和配图并发上限。
+  - 当前已执行目标验证：`backend/.venv/bin/python -m pytest backend/tests/test_article_agent_orchestration_refactor.py backend/tests/test_run_event_stream_service.py backend/tests/test_parallel_asset_generation.py`（5 passed）。
+  - 已执行完整后端回归：`backend/.venv/bin/ruff check backend/app backend/tests`（All checks passed）、`backend/.venv/bin/python -m pytest backend/tests`（103 passed）。
+  - 已执行前端构建验证：`npm run build`（通过）。
+  - 浏览器最终验收使用隔离 SQLite 后端、`ARTICLE_GENERATION_DISPATCH_MODE=local`、`ASSET_PROVIDER_MOCK_MODE=true`、`ASSET_GENERATION_MAX_CONCURRENCY=3`、`MAX_ASSET_SLOTS_PER_ARTICLE=4` 和 Vite 前端完成注册、新建自动生成任务、等待任务完成、工作台检查 5 个主智能体、查询日志和事件、进入编辑器检查图片加载。
+  - 浏览器验收任务 `run_dbea182af7844f14970c1b9f0511d7b4` 已完成，文章 `article_e304260287764573b32321e5406f907d` 生成 5 条智能体日志、166 条 SSE 事件，事件流包含 `asset.parallel.started` 与 `asset.parallel.completed`；编辑器正文 4 张图片全部 `complete=true` 且自然尺寸为 `1200 x 675`。
+  - 验收截图和摘要保存在 `output/playwright/agent-orchestration-refactor/`：`01-workspace-five-agents-completed.png`、`02-editor-parallel-assets-loaded.png`、`03-api-events-and-agent-logs.png`、`browser-validation-summary.json`；浏览器 console error/warning 为空。
 
 ## 已知限制
 

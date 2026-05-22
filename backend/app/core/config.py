@@ -146,6 +146,14 @@ class Settings(BaseSettings):
         default=5,
         validation_alias="MAX_ASSET_SLOTS_PER_ARTICLE",
     )
+    asset_generation_max_concurrency: int = Field(
+        default=3,
+        validation_alias="ASSET_GENERATION_MAX_CONCURRENCY",
+    )
+    asset_slot_failure_policy: Literal["skip_and_continue"] = Field(
+        default="skip_and_continue",
+        validation_alias="ASSET_SLOT_FAILURE_POLICY",
+    )
     cos_secret_id: str | None = Field(default=None, validation_alias="COS_SECRET_ID")
     cos_secret_key: str | None = Field(default=None, validation_alias="COS_SECRET_KEY")
     cos_region: str | None = Field(default=None, validation_alias="COS_REGION")
