@@ -184,9 +184,6 @@ function cycleSuffix(plan: BillingPlan) {
       </div>
       <div class="toolbar-actions">
         <el-button :icon="List" @click="$router.push('/billing/orders')">历史订单</el-button>
-        <el-button type="primary" :icon="CreditCard" :loading="portalLoading" @click="openPortal">
-          打开账单门户
-        </el-button>
       </div>
     </div>
 

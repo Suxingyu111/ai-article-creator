@@ -72,6 +72,8 @@ class ArticleService:
         filters = [Article.user_id == self.current_user.id]
         if status is not None:
             filters.append(Article.status == status.value)
+        else:
+            filters.append(Article.status != ArticleStatus.archived.value)
         if keyword:
             like_keyword = f"%{keyword}%"
             filters.append(or_(Article.title.like(like_keyword), Article.topic.like(like_keyword)))

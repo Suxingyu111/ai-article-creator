@@ -3,14 +3,14 @@ import { describe, expect, it } from 'vitest'
 import { routes } from './index'
 
 describe('application routes', () => {
-  it('covers the first-version page structure from the design document', () => {
+  it('covers the consolidated creation page structure', () => {
     const paths = routes.map((route) => route.path)
 
     expect(paths).toEqual(
       expect.arrayContaining([
+        '/',
         '/login',
         '/articles',
-        '/articles/new',
         '/workspace/:runId?',
         '/editor/:articleId?',
         '/billing',
@@ -19,13 +19,23 @@ describe('application routes', () => {
         '/admin',
       ]),
     )
+
+    const legacyRoute = routes.find((route) => route.path === '/articles/new')
+    expect(legacyRoute?.component).toBeUndefined()
   })
 
-  it('marks workspace routes as authenticated and admin routes as admin-only', () => {
+  it('keeps the old new-creation URL as a workspace redirect for compatibility', () => {
+    const legacyRedirect = routes.find((route) => route.path === '/articles/new')
+
+    expect(legacyRedirect?.redirect).toBe('/workspace')
+  })
+
+  it('marks home and workspace routes as authenticated and admin routes as admin-only', () => {
     const byPath = new Map(routes.map((route) => [route.path, route]))
 
+    expect(byPath.get('/')?.meta?.requiresAuth).toBe(true)
     expect(byPath.get('/articles')?.meta?.requiresAuth).toBe(true)
-    expect(byPath.get('/articles/new')?.meta?.requiresAuth).toBe(true)
+    expect(byPath.get('/workspace/:runId?')?.meta?.requiresAuth).toBe(true)
     expect(byPath.get('/billing/orders')?.meta?.requiresAuth).toBe(true)
     expect(byPath.get('/settings')?.meta?.requiresAuth).toBe(true)
     expect(byPath.get('/admin')?.meta).toMatchObject({

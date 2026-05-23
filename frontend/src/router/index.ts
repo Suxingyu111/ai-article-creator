@@ -5,7 +5,9 @@ import { useAuthStore } from '../stores/auth'
 export const routes: RouteRecordRaw[] = [
   {
     path: '/',
-    redirect: '/articles',
+    name: 'home',
+    component: () => import('../views/HomeView.vue'),
+    meta: { requiresAuth: true },
   },
   {
     path: '/login',
@@ -21,9 +23,7 @@ export const routes: RouteRecordRaw[] = [
   },
   {
     path: '/articles/new',
-    name: 'new-creation',
-    component: () => import('../views/NewCreationView.vue'),
-    meta: { requiresAuth: true },
+    redirect: '/workspace',
   },
   {
     path: '/workspace/:runId?',
@@ -81,7 +81,7 @@ router.beforeEach(async (to) => {
   }
 
   if (to.meta.guestOnly && auth.authenticated) {
-    return '/articles'
+    return '/'
   }
 
   return true

@@ -1,14 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { CreditCard, Document, RefreshRight, View } from '@element-plus/icons-vue'
+import { Document, RefreshRight, View } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 
-import { createCustomerPortalSession, listPaymentRecords } from '../api/billing'
+import { listPaymentRecords } from '../api/billing'
 import AppShell from '../layouts/AppShell.vue'
 import type { PaymentRecordRead } from '../types/auth'
 
 const loading = ref(false)
-const portalLoading = ref(false)
 const records = ref<PaymentRecordRead[]>([])
 const selectedRecord = ref<PaymentRecordRead | null>(null)
 
@@ -24,18 +23,6 @@ async function loadRecords() {
     ElMessage.error(error instanceof Error ? error.message : '读取历史订单失败。')
   } finally {
     loading.value = false
-  }
-}
-
-async function openPortal() {
-  portalLoading.value = true
-  try {
-    const session = await createCustomerPortalSession()
-    window.location.href = session.portal_url
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '打开账单门户失败。')
-  } finally {
-    portalLoading.value = false
   }
 }
 
@@ -102,9 +89,6 @@ function showRecord(record: PaymentRecordRead) {
       </div>
       <div class="toolbar-actions">
         <el-button :icon="RefreshRight" :loading="loading" @click="loadRecords">刷新</el-button>
-        <el-button type="primary" :icon="CreditCard" :loading="portalLoading" @click="openPortal">
-          账单门户
-        </el-button>
       </div>
     </div>
 
@@ -130,7 +114,7 @@ function showRecord(record: PaymentRecordRead) {
         </el-table-column>
         <el-table-column label="操作" width="220">
           <template #default="{ row }">
-            <el-button size="small" :icon="View" @click="showRecord(row)">详情</el-button>
+            <el-button data-test="order-detail-button" size="small" :icon="View" @click="showRecord(row)">详情</el-button>
             <el-button
               v-if="row.hosted_invoice_url"
               size="small"
@@ -181,9 +165,6 @@ function showRecord(record: PaymentRecordRead) {
           <dd>{{ selectedRecord.failure_message }}</dd>
         </div>
       </dl>
-      <div class="toolbar-actions order-detail-actions">
-        <el-button type="primary" :loading="portalLoading" @click="openPortal">打开账单门户</el-button>
-      </div>
     </section>
   </AppShell>
 </template>

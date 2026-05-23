@@ -19,6 +19,11 @@ export interface ArticleListResponse {
   page_size: number
 }
 
+export interface ArticleStatusResponse {
+  id: string
+  status: ArticleStatus
+}
+
 export interface ArticleVersion {
   id: string
   article_id: string

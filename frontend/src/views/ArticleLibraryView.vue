@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { EditPen, Plus, Refresh } from '@element-plus/icons-vue'
+import { Delete, EditPen, Refresh } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
 import AppShell from '../layouts/AppShell.vue'
 import StatusPill from '../components/StatusPill.vue'
-import { listArticles } from '../api/articles'
+import { archiveArticle, listArticles } from '../api/articles'
 import type { ArticleListItem, ArticleStatus } from '../types/articles'
 
 const articles = ref<ArticleListItem[]>([])
 const isLoading = ref(false)
+const deletingArticleId = ref<string | null>(null)
 const total = ref(0)
 const filters = reactive<{ keyword: string; status: ArticleStatus | null }>({
   keyword: '',
@@ -39,6 +41,21 @@ async function loadArticles() {
 function formatTime(value: string) {
   return new Date(value).toLocaleString('zh-CN', { hour12: false })
 }
+
+async function deleteArticle(article: ArticleListItem) {
+  const confirmed = window.confirm('确定删除这篇文章吗？删除后文章会进入已归档状态。')
+  if (!confirmed) return
+  deletingArticleId.value = article.id
+  try {
+    await archiveArticle(article.id)
+    ElMessage.success('文章已删除。')
+    await loadArticles()
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '删除文章失败。')
+  } finally {
+    deletingArticleId.value = null
+  }
+}
 </script>
 
 <template>
@@ -50,9 +67,6 @@ function formatTime(value: string) {
       </div>
       <div class="page-actions">
         <el-button :icon="Refresh" :loading="isLoading" @click="loadArticles">刷新</el-button>
-        <RouterLink to="/articles/new">
-          <el-button type="primary" :icon="Plus">新建创作</el-button>
-        </RouterLink>
       </div>
     </div>
 
@@ -108,13 +122,24 @@ function formatTime(value: string) {
           {{ formatTime(row.updated_at) }}
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="104" align="right">
+      <el-table-column label="操作" width="160" align="right">
         <template #default="{ row }">
           <RouterLink :to="row.status === 'generating' && row.latest_run_id ? `/workspace/${row.latest_run_id}` : `/editor/${row.id}`">
             <el-button size="small" :icon="EditPen">
               {{ row.status === 'generating' ? '进度' : '编辑' }}
             </el-button>
           </RouterLink>
+          <el-button
+            data-test="article-delete-button"
+            size="small"
+            type="danger"
+            plain
+            :icon="Delete"
+            :loading="deletingArticleId === row.id"
+            @click="deleteArticle(row)"
+          >
+            删除
+          </el-button>
         </template>
       </el-table-column>
     </el-table>

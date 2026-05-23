@@ -13,10 +13,11 @@
   - Iconify：配图策略入口图标。
   - Vitest、jsdom、Vue Test Utils：前端单元测试基础。
 - 建立页面结构：
+  - `/`：新版首页，提供选题输入和开始创作入口。
   - `/login`：真实登录/注册页。
   - `/articles`：文章库。
-  - `/articles/new`：新建创作页。
-  - `/workspace/:runId?`：创作工作台。
+  - `/articles/new`：历史兼容地址，已重定向到 `/workspace`。
+  - `/workspace/:runId?`：创作工作台；无 `runId` 时展示创作设定表单，有 `runId` 时展示标题、大纲、正文和素材生成过程。
   - `/editor/:articleId?`：文章编辑页。
   - `/billing`：会员中心。
   - `/settings`：账户设置。
@@ -25,7 +26,37 @@
 - 建立 `src/api/auth.ts`、`src/api/admin.ts` 和 `src/stores/auth.ts`，接入真实注册登录、session 恢复、CSRF、当前用户、账户设置和管理员后台。
 - 建立 `src/stores/articleRuns.ts`，封装任务创建、读取、取消、标题恢复、大纲恢复和 SSE 连接。
 - 建立 `src/types/articleRuns.ts`，沉淀前端使用的创作任务类型。
-- 建立应用壳 `src/layouts/AppShell.vue`，统一侧边导航、顶部状态和内容容器。
+- 建立应用壳 `src/layouts/AppShell.vue`，统一顶部导航、会员头像菜单和内容容器。
+- 2026-05-22 应用壳已从左侧侧边栏升级为顶部导航栏：主导航横向展示并保留当前路由高亮，用户区默认只显示圆形头像，悬浮或键盘聚焦后展示用户信息、会员等级、会员中心、账户设置、安全设置和退出登录入口；会员标识按 `FREE`、`VIP`、`PRO`、`PREMIUM`、`ADMIN` 使用不同视觉层级区分。
+- 2026-05-22 首页和创作工作台职责已重构：`HomeView` 只保留选题输入和开始创作按钮，点击后携带 `topic` 跳转 `/workspace`；原独立 `NewCreationView` 已移除，创作设定表单并入 `WorkspaceView`，用户确认设定后直接创建任务并切换到 `/workspace/{run_id}` 的生成流程。
+- 2026-05-22 全局 UI 已从浅米色后台风格调整为更贴近文章创作的编辑室风格：使用墨色主导航、杂志感标题字体、纸张/稿件预览视觉、白色内容面板、弱纹理背景和统一的黑/玫红/青绿强调色。
+- 2026-05-22 根据浏览器标注反馈，首页选题输入框和“开始创作”按钮已调整为横跨首页 hero 区域并按整页居中展示。
+- 2026-05-23 根据浏览器标注反馈，首页“文章创作工作台预览”卡片已删除，首页只保留平台标题、介绍、选题输入框和“开始创作”按钮。
+- 2026-05-23 根据联网调研和 Context7 Vue 文档复核，首页首屏文案已调整为“输入一个选题，生成可发布的图文稿”，并新增轻量编辑流程纹样展示选题、标题、大纲、正文和配图链路。
+- 2026-05-22 根据浏览器标注反馈，顶部用户入口已去掉默认态会员文字徽章和下拉箭头，仅保留圆形头像；会员等级继续在悬浮菜单内展示。
+- 2026-05-22 根据浏览器标注反馈，顶部导航中的 `/workspace` 入口展示文案已由“创作工作台”精简为“创作”。
+- 2026-05-22 根据浏览器标注反馈，创作工作台已移除右侧“会员额度”卡片；会员额度信息仍保留在会员中心页面查看。
+- 2026-05-23 根据浏览器标注反馈，创作工作台创建态主标题已由“先确定创作方向，再进入 AI 生成流程”调整为“创作新文章”。
+- 2026-05-23 根据浏览器标注反馈，应用壳内容区标题已整体移除，不再展示“个人工作区”或“AI 图文创作平台”。
+- 2026-05-23 根据浏览器标注反馈，创作工作台创建态已移除 `CREATION WORKSPACE` 辅助说明。
+- 2026-05-23 根据浏览器标注反馈，创作设定卡片已移除 `CREATIVE BRIEF`、`创作设定` 和自动/人工确认模式标签头部。
+- 2026-05-23 根据浏览器标注反馈，创作表单首个输入框已移除可见“选题”标签，输入框保留 `aria-label="选题"`。
+- 2026-05-23 根据浏览器标注反馈，创作表单选题输入已改为更高的多行文本框，直接进入工作台时展示“请输入您想创作的文章选题，例如：2026年AI如何改变工作方式”的输入提示。
+- 2026-05-23 根据浏览器标注反馈，创作表单“文章风格”选项已精简为只展示风格标题，并压缩为一行横向选择。
+- 2026-05-23 根据浏览器标注反馈，创作表单已移除“目标读者”输入项，创建任务时不再提交隐藏默认读者值。
+- 2026-05-23 根据浏览器标注反馈，创作表单已移除“自定义语气补充”输入项，创建任务时不再提交隐藏默认语气值。
+- 2026-05-23 根据浏览器标注反馈，创作表单已移除“发布平台”选择项，创建任务时不再显式提交隐藏默认发布平台。
+- 2026-05-23 根据浏览器标注反馈，创作表单已移除“期望字数”输入项，创建任务时不再显式提交隐藏默认字数。
+- 2026-05-23 根据浏览器标注反馈，创作表单已移除“确认模式”选择项，创建任务默认改为标题和大纲都需要确认。
+- 2026-05-23 根据浏览器标注反馈，顶部导航已移除“文章编辑”入口；编辑器页面保留路由访问，文章库中的“编辑”按钮继续跳转到编辑页。
+- 2026-05-23 根据浏览器标注反馈，顶部导航已移除“历史订单”入口；历史订单页面保留路由访问，会员中心中的“历史订单”按钮继续跳转到历史订单页面。
+- 2026-05-23 根据浏览器标注反馈，历史订单页面已移除“账单门户”入口；该页面仅保留订单刷新、列表、详情和发票入口。
+- 2026-05-23 根据浏览器标注反馈，会员中心顶部已移除“打开账单门户”入口；页面顶部仅保留“历史订单”入口。
+- 2026-05-23 根据浏览器标注反馈，文章库页面已补充防御样式，旧版本运行态中的 `.workspace-heading` 会被隐藏；当前源码不再渲染“个人工作区”和“AI 图文创作平台”全局标题。
+- 2026-05-23 根据浏览器标注反馈，编辑页、历史订单页、管理后台等全局页面均补充 `.workspace-heading` 强兜底隐藏规则；`index.html` 首屏内联样式与脚本、入口层 `main.ts` 和 `AppShell` 会共同清理旧运行态中残留的“个人工作区 / AI 图文创作平台”标题。
+- 2026-05-23 根据浏览器标注反馈，文章库页面顶部已移除“新建创作”入口；创建文章统一从首页或“创作”导航进入工作台。
+- 2026-05-23 根据浏览器标注反馈，文章库操作列已新增“删除”按钮；删除会调用归档接口，默认文章库列表不再返回已删除/已归档文章。
+- 2026-05-23 根据浏览器标注反馈，文章编辑页已移除右侧“配图策略”面板，编辑区域改为单列展示；顶部“素材包”下载能力保留。
 - 使用页面路由懒加载，并按组件注册 Element Plus，避免初始化阶段把全部页面和整套组件库打入首包。
 - 建立工作台组件：
   - `AgentTimeline`
@@ -35,7 +66,7 @@
   - `StatusPill`
 - Vite 开发服务器默认监听 `5173`，并将 `/api` 和 `/generated-assets` 代理到 `http://127.0.0.1:8000`。
 - 增加 `frontend/.env.example`，支持通过 `VITE_API_BASE_URL` 指定后端 API 地址。
-- 编辑器页面会按最终 Markdown 的正文顺序内联渲染 `/generated-assets` 和 `https://` 图片，不再把图片集中放到正文顶部；素材策略面板会展示已落库素材缩略图、中文 provider、素材类型、来源/授权、fallback 链、所属章节段落、匹配分和选择理由。
+- 编辑器页面会按最终 Markdown 的正文顺序内联渲染 `/generated-assets` 和 `https://` 图片，不再把图片集中放到正文顶部；右侧“配图策略”面板已从编辑页移除，素材列表类信息保留在工作台相关组件中展示。
 - 编辑器顶部“素材包”按钮已接入 `GET /api/articles/{article_id}/asset-package`，会下载后端生成的 `.zip`，压缩包内包含当前文章生效素材图片。
 
 ## 当前业务约束
@@ -43,10 +74,10 @@
 - 当前登录页已接入真实注册登录，后端已替换固定开发用户 `user_dev`。
 - 会员中心的用户计划与额度面板已读取当前用户真实订阅快照和配额。
 - 管理后台已接入真实用户列表、禁用/恢复用户和配额补偿。
-- 文章库仍为前端样例数据，等待后端文章列表接口接入。
-- 创作工作台已预留真实 `runId` 加载和 SSE 连接；当未传入 `runId` 或后端不可用时，会展示样例工作台数据。
+- 文章库已接入真实文章列表接口，默认不展示已归档文章；已归档文章仍可通过 `status=archived` 查询。
+- 创作工作台已接入真实 `runId` 加载和 SSE 连接；当未传入 `runId` 时，会展示创作设定表单并可直接创建任务。
 - 标题确认和大纲确认已经接入后端初始化 API，但真实 LangGraph resume 尚未由后端实现。
-- 编辑器当前完成 Tiptap 骨架、基础排版、生成配图正文内联展示、素材匹配证据展示、Markdown 导出和素材包 ZIP 下载；尚未接入文章版本保存、局部重写、手动素材插入、HTML 导出。
+- 编辑器当前完成 Tiptap 骨架、基础排版、生成配图正文内联展示、Markdown 导出和素材包 ZIP 下载；尚未接入文章版本保存、局部重写、手动素材插入、HTML 导出。
 - Tiptap、Iconify 等依赖仍有独立分包体积，后续接入更多编辑器能力时建议继续拆分编辑器和后台模块。
 
 ## 涉及模块
@@ -111,6 +142,148 @@
   - 前端回归测试已覆盖按钮调用下载接口、创建 `application/zip` Blob 下载链接和释放对象 URL。
   - 已执行 `npm run test:unit`（37 passed）和 `npm run build`；浏览器验收显示编辑页正文 2 张图片，点击“素材包”后下载 `浏览器素材包验证-素材包.zip`，ZIP 内包含 2 张图片，点击后的 console error/warning 和失败请求均为空。
   - 验收截图与下载产物保存在 `output/playwright/asset-package-download/run-hBTY8w/`。
+- 2026-05-22 顶部导航与会员头像菜单改造：
+  - 新增 `AppShell` 组件单元测试，覆盖顶部导航替代侧栏、当前路由高亮、圆形头像、`PREMIUM` 会员标识和用户悬浮菜单内容。
+  - 已执行 `npm run test:unit -- AppShell.test.ts`、`npm run test:unit` 和 `npm run build`，结果均通过。
+  - 浏览器验收使用 Vite 本地前端与 Playwright CLI mock 登录态、会员接口和文章列表接口，确认 premium 用户下顶部导航、头像、会员标识、悬浮菜单和 390px 移动端布局均可见且无 console error/warning。
+  - 验收截图：`output/playwright/top-nav-vip/desktop-profile-menu.png`、`output/playwright/top-nav-vip/mobile-topnav-fixed.png`。
+- 2026-05-22 首页、工作台整合与整体视觉重设计：
+  - 新增/更新前端测试覆盖 `/` 首页路由、`/articles/new -> /workspace` 兼容重定向、首页输入选题跳转工作台、工作台创建表单预填 topic、创建任务后切换到 `/workspace/{run_id}`。
+  - 已执行 `npm run test:unit -- routes.test.ts HomeView.test.ts WorkspaceView.test.ts AppShell.test.ts` 和 `npm run build`，结果均通过。
+  - 浏览器验收使用 Vite 本地前端与 Playwright CLI mock 登录态、会员接口、任务创建接口和任务详情接口，走通首页输入选题、跳转工作台、确认创作设定、进入生成态流程，最终 console error/warning 为 0。
+  - 验收截图：`output/playwright/home-workspace-redesign/home-desktop-final.png`、`output/playwright/home-workspace-redesign/home-mobile.png`、`output/playwright/home-workspace-redesign/workspace-create.png`、`output/playwright/home-workspace-redesign/workspace-running.png`。
+- 2026-05-22 首页开始创作操作区居中调整：
+  - 已执行 `npm run test:unit -- HomeView.test.ts` 和 `npm run build`，结果均通过。
+  - 浏览器验收使用 877x998 视口复现评论截图尺寸，`.home-composer` 中心点为 `439px`，视口中心点为 `439px`，水平偏移 `deltaX=0`。
+  - 验收截图：`output/playwright/home-composer-center/home-composer-centered.png`。
+- 2026-05-23 首页工作台预览卡片移除：
+  - `HomeView` 单元测试改为覆盖首页不再渲染 `.home-studio-preview`，并确认不再出现“Final Draft”和“一次可交付的文章”预览文案。
+  - `HomeView` 已移除预览卡片 DOM、相关图标导入和 `.home-studio-preview` / `.studio-*` 样式。
+  - 已执行 `npm run test:unit -- HomeView.test.ts`，结果通过。
+- 2026-05-23 首页首屏文案与图案重设计：
+  - 参考 WRITER、Copy.ai、Byword 等 AI 内容平台首页表达，首屏从泛化“AI Studio / 工作台”改为更直接的“可发布图文稿”价值表达。
+  - 通过 Context7 查询 Vue 3 模板条件渲染与 SFC 写法，当前实现直接移除旧装饰卡片 DOM，只保留新的 `.home-process-mark` 编辑流程纹样。
+  - `HomeView` 单元测试新增新版文案、流程纹样和旧标题文案移除断言；已执行 `npm run test:unit -- HomeView.test.ts`，结果通过。
+- 2026-05-22 顶部头像入口默认态精简：
+  - `AppShell` 单元测试新增默认态头像触发器只显示头像文本、会员等级仍保留在悬浮菜单内的断言。
+  - 已执行 `npm run test:unit -- AppShell.test.ts` 和 `npm run build`，结果均通过。
+  - 浏览器验收使用 1428x880 视口复现评论截图尺寸，`.profile-trigger` 文本为 `A`、尺寸为 `42x42`，内部不再包含 `membership-badge`；悬浮菜单继续包含 `ADMIN` 和 `退出登录`。
+  - 验收截图：`output/playwright/avatar-only-trigger/avatar-only-default.png`、`output/playwright/avatar-only-trigger/avatar-only-hover-menu.png`。
+- 2026-05-22 顶部导航创作入口文案调整：
+  - `AppShell` 单元测试新增 `/workspace` 导航项显示“创作”且不再显示“创作工作台”的断言。
+  - 已执行 `npm run test:unit -- AppShell.test.ts` 和 `npm run build`，结果均通过。
+  - 浏览器验收使用 1428x880 视口复现评论截图尺寸，`[data-test="topnav-link-workspace"]` 文本为“创作”，不再包含“创作工作台”。
+  - 验收截图：`output/playwright/nav-workspace-label/nav-workspace-label.png`。
+- 2026-05-22 创作工作台会员额度卡片移除：
+  - `WorkspaceView` 单元测试新增创建态不渲染 `quota-panel` 的断言。
+  - 已执行 `npm run test:unit -- WorkspaceView.test.ts` 和 `npm run build`，结果均通过。
+  - 浏览器验收使用 1428x880 视口复现评论截图尺寸，`/workspace` 创建态不再渲染 `.quota-panel`，创作设定表单切换为单列工作台布局。
+  - 验收截图：`output/playwright/workspace-no-quota-panel/workspace-no-quota-panel.png`。
+- 2026-05-23 创作工作台创建态标题调整：
+  - `WorkspaceView` 单元测试新增创建态主标题显示“创作新文章”的断言。
+  - 已执行 `npm run test:unit -- WorkspaceView.test.ts` 和 `npm run build`，结果均通过。
+  - 浏览器验收使用 1428x880 视口复现评论截图尺寸，`.workspace-start__intro h2` 文本为“创作新文章”，不再包含“先确定创作方向”。
+  - 验收截图：`output/playwright/workspace-title-new-article/workspace-title-new-article.png`。
+- 2026-05-23 应用壳内容区标题移除：
+  - `AppShell` 单元测试新增不再渲染 `.workspace-heading` 的断言。
+  - 已执行 `npm run test:unit -- AppShell.test.ts` 和 `npm run build`，结果均通过。
+  - 浏览器验收使用 1428x880 视口复现评论截图尺寸，页面不再渲染 `.workspace-heading`，全局内容区不再显示“个人工作区”和“AI 图文创作平台”。
+  - 验收截图：`output/playwright/remove-workspace-heading/workspace-no-heading.png`。
+- 2026-05-23 创作工作台创建态辅助说明移除：
+  - `WorkspaceView` 单元测试新增创建态不再包含 `Creation Workspace` 的断言。
+  - 已执行 `npm run test:unit -- WorkspaceView.test.ts` 和 `npm run build`，结果均通过。
+  - 浏览器验收使用 1428x880 视口复现评论截图尺寸，创建态介绍区不再包含 `CREATION WORKSPACE`，保留“创作新文章”和说明文案。
+  - 验收截图：`output/playwright/remove-creation-workspace-eyebrow/workspace-no-creation-eyebrow.png`。
+- 2026-05-23 创作设定卡片头部移除：
+  - `WorkspaceView` 单元测试新增创建态不再渲染 `.creation-panel .page-header`，且卡片内不再包含 `Creative Brief`、`创作设定`、`自动闭环` 的断言。
+  - 已执行 `npm run test:unit -- WorkspaceView.test.ts` 和 `npm run build`，结果均通过。
+  - 浏览器验收使用 1428x880 视口复现评论截图尺寸，创作设定卡片不再渲染 `.page-header`，表单直接进入内容输入区。
+  - 验收截图：`output/playwright/remove-creation-panel-header/workspace-no-creation-panel-header.png`。
+- 2026-05-23 创作表单选题标签移除：
+  - `WorkspaceView` 单元测试新增可见表单标签不再包含“选题”的断言。
+  - 已执行 `npm run test:unit -- WorkspaceView.test.ts` 和 `npm run build`，结果均通过。
+  - 浏览器验收使用 1428x880 视口复现评论截图尺寸，可见 label 列表不再包含“选题”，选题输入框仍存在并保留 `aria-label="选题"`。
+  - 验收截图：`output/playwright/remove-topic-label/workspace-no-topic-label.png`。
+- 2026-05-23 创作表单选题文本框调整：
+  - `WorkspaceView` 单元测试新增选题输入渲染为 `textarea`、占位文案为“请输入您想创作的文章选题，例如：2026年AI如何改变工作方式”，以及直接进入工作台时不再预填旧示例题目的断言。
+  - 已执行 `npm run test:unit -- WorkspaceView.test.ts` 和 `npm run build`，结果均通过。
+  - 浏览器验收使用 1428x880 视口复现评论截图尺寸，选题输入框为多行文本框，高度约 97px；直接进入工作台时字段值为空，并展示新的输入提示。
+  - 验收截图：`output/playwright/topic-textarea/workspace-topic-textarea.png`。
+- 2026-05-23 创作表单文章风格选项精简：
+  - `WorkspaceView` 单元测试新增文章风格选项只保留标题、不再渲染说明 `small` 节点，且不包含旧描述文案的断言。
+  - 已执行 `npm run test:unit -- WorkspaceView.test.ts` 和 `npm run build`，结果均通过。
+  - 浏览器验收使用 1428x880 视口复现评论截图尺寸，文章风格选项数量为 7，描述节点数量为 0，选项行数为 1，高度约 40px。
+  - 验收截图：`output/playwright/style-options-single-row/workspace-style-options-single-row.png`。
+- 2026-05-23 创作表单目标读者输入移除：
+  - `WorkspaceView` 单元测试新增创建态可见表单标签不再包含“目标读者”、页面不再出现“中文自媒体读者”，且创建任务时 `audience` 为 `null` 的断言。
+  - 已执行 `npm run test:unit -- WorkspaceView.test.ts` 和 `npm run build`，结果均通过。
+  - 浏览器验收使用 1428x880 视口复现评论截图尺寸，创作设定表单不再包含“目标读者”与旧默认读者值，保留后续创作配置字段。
+  - 验收截图：`output/playwright/remove-target-audience/workspace-no-target-audience.png`。
+- 2026-05-23 创作表单自定义语气补充输入移除：
+  - `WorkspaceView` 单元测试新增创建态可见表单标签不再包含“自定义语气补充”、页面不再出现“专业但易懂”，且创建任务时 `tone` 为 `null` 的断言。
+  - 已执行 `npm run test:unit -- WorkspaceView.test.ts` 和 `npm run build`，结果均通过。
+  - 浏览器验收使用 1428x880 视口复现评论截图尺寸，创作设定表单不再包含“自定义语气补充”与旧默认语气值，保留“文章风格”等后续字段。
+  - 验收截图：`output/playwright/remove-tone-field/workspace-no-tone-field.png`。
+- 2026-05-23 创作表单发布平台选择移除：
+  - `WorkspaceView` 单元测试新增创建态可见表单标签不再包含“发布平台”、页面不再出现“公众号长文”，且创建任务时不再显式提交 `target_platform` 的断言。
+  - 已执行 `npm run test:unit -- WorkspaceView.test.ts` 和 `npm run build`，结果均通过。
+  - 浏览器验收使用 1428x880 视口复现评论截图尺寸，创作设定表单不再包含“发布平台”和“公众号长文”，保留后续创作配置字段。
+  - 验收截图：`output/playwright/remove-target-platform/workspace-no-target-platform.png`。
+- 2026-05-23 创作表单期望字数输入移除：
+  - `WorkspaceView` 单元测试新增创建态可见表单标签不再包含“期望字数”、页面不再出现 `3000`，且创建任务时不再显式提交 `expected_length` 的断言。
+  - 已执行 `npm run test:unit -- WorkspaceView.test.ts` 和 `npm run build`，结果均通过。
+  - 浏览器验收使用 1428x880 视口复现评论截图尺寸，创作设定表单不再包含“期望字数”和默认值 `3000`，保留“配图偏好”等后续字段。
+  - 验收截图：`output/playwright/remove-expected-length/workspace-no-expected-length.png`。
+- 2026-05-23 创作表单确认模式选择移除：
+  - `WorkspaceView` 单元测试新增创建态可见表单标签不再包含“确认模式”、页面不再出现“自动生成完整文章”和“标题和大纲需确认”，且创建任务时 `hitl_mode` 固定为 `required` 的断言。
+  - 已执行 `npm run test:unit -- WorkspaceView.test.ts` 和 `npm run build`，结果均通过。
+  - 浏览器验收使用 1428x880 视口复现评论截图尺寸，创作设定表单不再包含“确认模式”和两个模式选项，保留“配图方案”等后续字段。
+  - 验收截图：`output/playwright/remove-hitl-mode/workspace-no-hitl-mode.png`。
+- 2026-05-23 顶部导航文章编辑入口移除：
+  - `AppShell` 单元测试新增顶部导航不再渲染 `topnav-link-editor`，且导航文本不再包含“文章编辑”的断言。
+  - 已执行 `npm run test:unit -- AppShell.test.ts` 和 `npm run build`，结果均通过。
+  - 浏览器验收使用 1428x880 视口确认 `/editor` 页面顶部导航不再包含“文章编辑”；文章库仍保留行内“编辑”按钮，并跳转到 `/editor/{article_id}`。
+  - 验收截图：`output/playwright/remove-editor-nav/editor-without-editor-nav.png`、`output/playwright/remove-editor-nav/article-library-edit-entry.png`。
+- 2026-05-23 顶部导航历史订单入口移除：
+  - `AppShell` 单元测试新增顶部导航不再渲染 `topnav-link-orders`，且导航文本不再包含“历史订单”的断言。
+  - 已执行 `npm run test:unit -- AppShell.test.ts` 和 `npm run build`，结果均通过。
+  - 浏览器验收使用 1428x880 视口确认 `/editor` 页面顶部导航不再包含“历史订单”；会员中心仍保留“历史订单”按钮，并跳转到 `/billing/orders` 页面。
+  - 验收截图：`output/playwright/remove-orders-nav/editor-without-orders-nav.png`、`output/playwright/remove-orders-nav/billing-orders-entry.png`。
+- 2026-05-23 历史订单页账单门户入口移除：
+  - 新增 `BillingOrdersView` 单元测试，覆盖历史订单页顶部工具栏不再展示“账单门户”，订单详情区域不再展示“打开账单门户”。
+  - 已执行 `npm run test:unit -- BillingOrdersView.test.ts` 和 `npm run build`，结果均通过。
+  - 浏览器验收使用 1428x880 视口确认 `/billing/orders` 页面右上角仅保留“刷新”，点击订单“详情”后详情区域也不再出现账单门户入口。
+  - 验收截图：`output/playwright/remove-orders-portal/orders-without-portal-button.png`、`output/playwright/remove-orders-portal/orders-detail-without-portal-button.png`。
+- 2026-05-23 会员中心账单门户入口移除：
+  - 新增 `BillingView` 单元测试，覆盖会员中心顶部工具栏保留“历史订单”且不再展示“打开账单门户”。
+  - 已执行 `npm run test:unit -- BillingView.test.ts` 和 `npm run build`，结果均通过。
+  - 浏览器验收使用 1428x880 视口确认 `/billing` 页面顶部工具区仅保留“历史订单”，不再出现“打开账单门户”按钮。
+  - 验收截图：`output/playwright/remove-billing-portal/billing-without-portal-button.png`。
+- 2026-05-23 文章库全局标题补充移除：
+  - `AppShell` 单元测试已覆盖应用壳不再渲染 `.workspace-heading`。
+  - 已执行 `npm run test:unit -- AppShell.test.ts` 和 `npm run build`，结果均通过。
+  - 浏览器验收使用 1428x880 视口确认 `/articles` 页面不再存在 `.workspace-heading`，页面正文不再包含“个人工作区”和“AI 图文创作平台”。
+  - 验收截图：`output/playwright/remove-article-library-heading/articles-no-workspace-heading.png`。
+- 2026-05-23 文章库新建创作入口移除：
+  - 新增 `ArticleLibraryView` 单元测试，覆盖文章库顶部工具区保留“刷新”且不再展示“新建创作”。
+  - 已执行 `npm run test:unit -- ArticleLibraryView.test.ts` 和 `npm run build`，结果均通过。
+  - 浏览器验收使用 1428x880 视口确认 `/articles` 页面顶部工具区仅保留“刷新”，不再出现“新建创作”按钮，也不再包含指向 `/workspace` 的顶部入口链接。
+  - 验收截图：`output/playwright/remove-article-library-new-entry/articles-no-new-entry.png`。
+- 2026-05-23 文章库删除按钮：
+  - 新增 `ArticleLibraryView` 单元测试，覆盖点击“删除”后确认提示、调用 `archiveArticle(article_id)` 并刷新列表。
+  - 新增 `articles` API 客户端测试覆盖 `archiveArticle` 调用 `POST /api/articles/{article_id}/archive`。
+  - 已执行 `npm run test:unit -- articles.test.ts ArticleLibraryView.test.ts`、`backend/.venv/bin/python -m pytest backend/tests/test_articles_api.py -q` 和 `npm run build`，结果均通过。
+  - 浏览器验收使用 1428x880 视口确认 `/articles` 操作列显示“删除”按钮，确认删除后调用归档接口，文章从默认列表和统计中消失。
+  - 验收截图：`output/playwright/article-library-delete-action/articles-delete-button.png`、`output/playwright/article-library-delete-action/articles-after-delete.png`。
+- 2026-05-23 文章编辑页配图策略面板移除：
+  - 新增 `EditorView` 单元测试，覆盖编辑页不再渲染右侧素材策略面板。
+  - `EditorView` 已移除 `AssetStrategyPanel` 依赖和素材调整按钮事件处理，`.editor-grid` 改为单列布局。
+  - 已执行 `npm run test:unit -- EditorView.test.ts`，结果通过。
+- 2026-05-23 编辑页全局工作区标题兜底移除：
+  - `AppShell` 单元测试补充断言，不再渲染“个人工作区”和“AI 图文创作平台”文本，并覆盖挂载前残留、运行中误插入的 `.workspace-heading` 会被清理。
+  - 新增 `removeWorkspaceHeadings` 全局清理器，`main.ts` 会在 Vue 挂载前先清理一次并启动观察器，`AppShell` 挂载后复用同一套清理器；清理器使用引用计数，避免组件卸载误关闭入口层兜底。
+  - 强化 `.workspace-heading`、`.main-panel > .workspace-heading` 和 `.app-shell > .main-panel > .workspace-heading` 的隐藏规则；`index.html` 也加入首屏内联隐藏规则和 MutationObserver，覆盖管理后台等仍处于旧 Vue 壳的页面。
+  - 已确认 `localhost:5174/src/layouts/AppShell.vue` 当前服务源码不渲染 `.workspace-heading`、`个人工作区` 或 `AI 图文创作平台`；已执行 `npm run test:unit -- AppShell.test.ts removeWorkspaceHeadings.test.ts`、`npm run build` 和 `git diff --check`，结果均通过。
 - 浏览器路由验收
   - 结果：通过。
   - 覆盖：真实浏览器打开登录页、普通用户登录/注册、创建文章创作任务、工作台读取真实 run、SSE 显示 `run.created`、账户资料保存、管理员注册、管理员后台用户列表、禁用普通用户、配额补偿、控制台 error 检查。

@@ -4,17 +4,15 @@ import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Download, DocumentCopy, FolderOpened } from '@element-plus/icons-vue'
 import ArticleEditorPane from '../components/ArticleEditorPane.vue'
-import AssetStrategyPanel from '../components/AssetStrategyPanel.vue'
 import { articleStyleLabel } from '../config/articleStyles'
 import AppShell from '../layouts/AppShell.vue'
-import { downloadArticleAssetPackage, getArticle, listArticleAssets, reviseAsset } from '../api/articles'
+import { downloadArticleAssetPackage, getArticle, listArticleAssets } from '../api/articles'
 import type { ArticleAsset, ArticleDetail } from '../types/articles'
 
 const route = useRoute()
 const article = ref<ArticleDetail | null>(null)
 const assets = ref<ArticleAsset[]>([])
 const isLoading = ref(false)
-const pendingAssetId = ref<string | null>(null)
 const articleId = computed(() => String(route.params.articleId ?? ''))
 const markdown = computed(() => article.value?.current_version?.content_markdown ?? '')
 const editorialStyle = computed(() => {
@@ -115,42 +113,6 @@ async function handleDownloadAssetPackage() {
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '素材包下载失败。')
   }
-}
-
-async function handleAssetRevision(payload: {
-  assetId: string
-  action: 'replace_search' | 'regenerate' | 'detach'
-}) {
-  if (!article.value) return
-  if (pendingAssetId.value) return
-  pendingAssetId.value = payload.assetId
-  try {
-    await reviseAsset(payload.assetId, {
-      article_id: article.value.id,
-      version_id: article.value.current_version_id,
-      action: payload.action,
-      instruction:
-        payload.action === 'replace_search'
-          ? '换成更贴合正文语义的新图片'
-          : payload.action === 'regenerate'
-            ? '基于当前配图意图重新生成'
-            : '从文章中移除该素材',
-      provider_preference: ['svg'],
-    })
-    await loadArticle()
-    ElMessage.success(assetRevisionSuccessMessage(payload.action))
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '素材调整失败。')
-  } finally {
-    pendingAssetId.value = null
-  }
-}
-
-function assetRevisionSuccessMessage(action: 'replace_search' | 'regenerate' | 'detach') {
-  if (action === 'detach') {
-    return '素材已从文章中移除。'
-  }
-  return action === 'regenerate' ? '素材已重新生成。' : '已换成新的配图。'
 }
 
 async function copyRichArticleContent(contentMarkdown: string) {
@@ -306,11 +268,6 @@ function safeFilename(value: string) {
         :article-id="article?.id"
         :version-id="article?.current_version_id"
         @applied="handleAssistantApplied"
-      />
-      <AssetStrategyPanel
-        :assets="assets"
-        :pending-asset-id="pendingAssetId"
-        @revise="handleAssetRevision"
       />
     </div>
   </AppShell>

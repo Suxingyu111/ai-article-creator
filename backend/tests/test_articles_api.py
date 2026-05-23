@@ -65,6 +65,34 @@ async def test_article_library_lists_current_users_articles(client):
 
 
 @pytest.mark.asyncio
+async def test_archived_article_is_hidden_from_default_library_list(client):
+    csrf_token = await register_and_get_csrf(client)
+    create_response = await client.post(
+        "/api/articles/runs",
+        json=create_run_payload(),
+        headers={"X-CSRF-Token": csrf_token},
+    )
+    assert create_response.status_code == 201
+    created = create_response.json()
+
+    archive_response = await client.post(
+        f"/api/articles/{created['article_id']}/archive",
+        headers={"X-CSRF-Token": csrf_token},
+    )
+    assert archive_response.status_code == 200
+    assert archive_response.json()["status"] == "archived"
+
+    default_response = await client.get("/api/articles")
+    archived_response = await client.get("/api/articles?status=archived")
+
+    assert default_response.status_code == 200
+    assert default_response.json()["total"] == 0
+    assert archived_response.status_code == 200
+    assert archived_response.json()["total"] == 1
+    assert archived_response.json()["items"][0]["id"] == created["article_id"]
+
+
+@pytest.mark.asyncio
 async def test_article_assets_endpoint_returns_current_users_assets():
     engine = create_async_engine(
         "sqlite+aiosqlite://",

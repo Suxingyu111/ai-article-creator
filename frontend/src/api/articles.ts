@@ -7,6 +7,7 @@ import type {
   ArticleDetail,
   ArticleListQuery,
   ArticleListResponse,
+  ArticleStatusResponse,
   ArticleVersionCreatedResponse,
   AssetRevisionRequest,
   AssetRevisionResponse,
@@ -25,6 +26,12 @@ export function listArticles(query: ArticleListQuery = {}) {
 
 export function getArticle(articleId: string) {
   return requestJson<ArticleDetail>(`/api/articles/${articleId}`)
+}
+
+export function archiveArticle(articleId: string) {
+  return requestJson<ArticleStatusResponse>(`/api/articles/${articleId}/archive`, {
+    method: 'POST',
+  })
 }
 
 export function listArticleVersions(articleId: string) {

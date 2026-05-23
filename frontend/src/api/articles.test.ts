@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { listArticleAssets, listArticles } from './articles'
+import { archiveArticle, listArticleAssets, listArticles } from './articles'
 
 describe('articles API client', () => {
   afterEach(() => {
@@ -90,5 +90,26 @@ describe('articles API client', () => {
     expect(result[0].metadata.slot_id).toBe('asset_slot_1')
     expect(result[0].target_block_id).toBe('section_1_p1')
     expect(result[0].match_score).toBe(86)
+  })
+
+  it('archives an article as the delete action', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: 'article_123', status: 'archived' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await archiveArticle('article_123')
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/api/articles/article_123/archive'),
+      expect.objectContaining({
+        method: 'POST',
+        credentials: 'include',
+      }),
+    )
+    expect(result.status).toBe('archived')
   })
 })

@@ -720,7 +720,7 @@ export interface AgentExecutionLogResponse {
 
 | 字段 | 类型 | 必填 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
-| `status` | string/null | 否 | `null` | 可选：`draft`、`generating`、`completed`、`archived`。 |
+| `status` | string/null | 否 | `null` | 可选：`draft`、`generating`、`completed`、`archived`；不传时默认不返回已归档文章。 |
 | `keyword` | string/null | 否 | `null` | 搜索标题或选题，最长 100。 |
 | `page` | number | 否 | `1` | 页码，从 1 开始。 |
 | `page_size` | number | 否 | `20` | 每页数量，范围 1 到 100。 |
@@ -746,6 +746,11 @@ export interface AgentExecutionLogResponse {
   "page_size": 20
 }
 ```
+
+特殊行为：
+
+- 文章执行删除操作后会进入 `archived` 状态；默认文章库列表不会返回已归档文章。
+- 如需查看已删除/已归档文章，可显式传入 `status=archived`。
 
 TypeScript 类型建议：
 

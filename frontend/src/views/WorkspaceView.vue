@@ -1,23 +1,40 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Check, Close, EditPen, Refresh } from '@element-plus/icons-vue'
+import { Check, Close, EditPen, MagicStick, Refresh } from '@element-plus/icons-vue'
 
 import AgentTimeline from '../components/AgentTimeline.vue'
 import ArticleEditorPane from '../components/ArticleEditorPane.vue'
 import AssetStrategyPanel from '../components/AssetStrategyPanel.vue'
 import EditorialQualityPanel from '../components/EditorialQualityPanel.vue'
-import QuotaPanel from '../components/QuotaPanel.vue'
 import StatusPill from '../components/StatusPill.vue'
-import { articleStyleLabel } from '../config/articleStyles'
+import { articleStyleLabel, articleStyleOptions } from '../config/articleStyles'
 import AppShell from '../layouts/AppShell.vue'
 import { useArticleRunsStore } from '../stores/articleRuns'
-import type { ArticleRunDetail, OutlineItem } from '../types/articleRuns'
+import { useAuthStore } from '../stores/auth'
+import type {
+  ArticleRunCreateRequest,
+  ArticleRunDetail,
+  OutlineItem,
+  VisualStrategy,
+} from '../types/articleRuns'
 import type { VisualAssetPlanSlot } from '../types/articleRuns'
 
 const route = useRoute()
+const router = useRouter()
 const store = useArticleRunsStore()
+const auth = useAuthStore()
+
+const creationForm = reactive<ArticleRunCreateRequest>({
+  topic: topicFromQuery() || '',
+  audience: '',
+  tone: '',
+  article_style: 'default',
+  visual_preference: ['pexels', 'mermaid', 'iconify', 'svg'],
+  hitl_mode: 'required',
+  asset_plan_review: false,
+})
 
 const titleDraft = reactive({
   selected: '',
@@ -36,6 +53,8 @@ const assetPlanDraft = reactive({
 
 const run = computed<ArticleRunDetail | null>(() => store.currentRun)
 const runId = computed(() => String(route.params.runId ?? ''))
+const activeRunId = computed(() => run.value?.run_id ?? runId.value)
+const isCreationMode = computed(() => !runId.value && !run.value)
 const titleOptions = computed(() => store.titleCandidates)
 const outlineItems = computed(() => outlineDraft.outline)
 const assetPlanSlots = computed(() => store.assetPlanSlots)
@@ -63,6 +82,32 @@ const outlineModeLabel = computed(() => {
   if (!isHitlRequired.value) return '自动确认'
   return run.value?.status === 'waiting_outline' ? '等待确认' : 'Human-in-the-loop'
 })
+const allowedProviders = computed(() => new Set(auth.membership?.allowed_providers ?? []))
+
+const visualOptions: Array<{ label: string; value: VisualStrategy }> = [
+  { label: 'Pexels 图库', value: 'pexels' },
+  { label: 'Unsplash 图库', value: 'unsplash' },
+  { label: 'Pixabay 图库', value: 'pixabay' },
+  { label: 'Openverse 开放素材', value: 'openverse' },
+  { label: 'Nano Banana 生图', value: 'nano_banana' },
+  { label: 'OpenAI Images', value: 'openai_image' },
+  { label: 'Mermaid 图表', value: 'mermaid' },
+  { label: 'Iconify 图标', value: 'iconify' },
+  { label: '本地表情包模板', value: 'local_meme_template' },
+  { label: 'Imgflip 模板', value: 'imgflip' },
+  { label: 'GIPHY 动图', value: 'giphy' },
+  { label: '表情包搜索', value: 'bing_meme' },
+  { label: 'SVG 概念图', value: 'svg' },
+]
+
+const resolvedVisualOptions = computed(() =>
+  visualOptions.map((option) => ({
+    ...option,
+    disabled: allowedProviders.value.size > 0 && !allowedProviders.value.has(option.value),
+  })),
+)
+
+const canCreateRun = computed(() => Boolean(creationForm.topic.trim()) && !store.isCreating)
 
 watch(
   () => store.titleCandidates,
@@ -81,14 +126,31 @@ watch(
   { deep: true },
 )
 
-onMounted(async () => {
-  if (!runId.value) return
+watch(
+  () => route.query.topic,
+  () => {
+    const nextTopic = topicFromQuery()
+    if (nextTopic && isCreationMode.value) {
+      creationForm.topic = nextTopic
+    }
+  },
+)
 
+watch(
+  runId,
+  async (nextRunId) => {
+    if (!nextRunId) return
+    await loadRun(nextRunId)
+  },
+  { immediate: true },
+)
+
+onMounted(async () => {
   try {
-    await store.load(runId.value)
-    store.connectEvents(runId.value)
+    await auth.refreshMembership()
+    applyAllowedProviders()
   } catch {
-    ElMessage.warning(store.error ?? '暂未读取到真实任务。')
+    ElMessage.warning('会员权益暂未同步，已使用默认配图来源。')
   }
 })
 
@@ -96,14 +158,52 @@ onBeforeUnmount(() => {
   store.disconnectEvents()
 })
 
+function topicFromQuery() {
+  const value = route.query.topic
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function applyAllowedProviders() {
+  if (allowedProviders.value.size === 0) return
+  const filtered = (creationForm.visual_preference ?? []).filter((provider) =>
+    allowedProviders.value.has(provider),
+  )
+  creationForm.visual_preference = filtered.length ? filtered : ['svg']
+}
+
+async function loadRun(nextRunId: string) {
+  try {
+    await store.load(nextRunId)
+    store.connectEvents(nextRunId)
+  } catch {
+    ElMessage.warning(store.error ?? '暂未读取到真实任务。')
+  }
+}
+
+async function submitCreation() {
+  if (!canCreateRun.value) return
+  try {
+    const created = await store.create({
+      ...creationForm,
+      topic: creationForm.topic.trim(),
+      audience: creationForm.audience || null,
+      tone: creationForm.tone || null,
+    })
+    ElMessage.success('创作任务已创建，正在进入生成流程。')
+    await router.replace(`/workspace/${created.run_id}`)
+  } catch {
+    ElMessage.error(store.error ?? '创作任务创建失败。')
+  }
+}
+
 async function confirmTitle() {
-  if (!runId.value || !canConfirmTitle.value) {
+  if (!activeRunId.value || !canConfirmTitle.value) {
     return
   }
 
   const selectedCandidate = titleOptions.value.find((option) => option.title === titleDraft.selected)
   try {
-    await store.resumeTitle(runId.value, {
+    await store.resumeTitle(activeRunId.value, {
       selected_title: titleDraft.selected,
       source_candidate_id: selectedCandidate?.id ?? null,
       user_edited: selectedCandidate?.title !== titleDraft.selected,
@@ -116,12 +216,12 @@ async function confirmTitle() {
 }
 
 async function confirmOutline() {
-  if (!runId.value || !canConfirmOutline.value) {
+  if (!activeRunId.value || !canConfirmOutline.value) {
     return
   }
 
   try {
-    await store.resumeOutline(runId.value, {
+    await store.resumeOutline(activeRunId.value, {
       outline: outlineItems.value.map((item) => ({ ...item })),
       feedback: outlineDraft.feedback || null,
     })
@@ -148,9 +248,9 @@ function updateSlotQueries(slot: VisualAssetPlanSlot, value: string | number) {
 }
 
 async function confirmAssetPlan() {
-  if (!runId.value || !canConfirmAssetPlan.value) return
+  if (!activeRunId.value || !canConfirmAssetPlan.value) return
   try {
-    await store.resumeAssetPlan(runId.value, {
+    await store.resumeAssetPlan(activeRunId.value, {
       decision: 'approve',
       slots: assetPlanSlots.value,
       feedback: assetPlanDraft.feedback || null,
@@ -162,9 +262,9 @@ async function confirmAssetPlan() {
 }
 
 async function skipAssetPlan() {
-  if (!runId.value) return
+  if (!activeRunId.value) return
   try {
-    await store.resumeAssetPlan(runId.value, {
+    await store.resumeAssetPlan(activeRunId.value, {
       decision: 'skip',
       slots: [],
       feedback: '用户跳过配图。',
@@ -176,9 +276,9 @@ async function skipAssetPlan() {
 }
 
 async function reviseAssetPlan() {
-  if (!runId.value || !assetPlanDraft.reviseInstruction.trim()) return
+  if (!activeRunId.value || !assetPlanDraft.reviseInstruction.trim()) return
   try {
-    const result = await store.reviseAssetPlan(runId.value, assetPlanDraft.reviseInstruction)
+    const result = await store.reviseAssetPlan(activeRunId.value, assetPlanDraft.reviseInstruction)
     ElMessage.success(result.change_summary)
   } catch {
     ElMessage.error(store.error ?? 'AI 重拟配图方案失败。')
@@ -188,7 +288,84 @@ async function reviseAssetPlan() {
 
 <template>
   <AppShell>
-    <div class="page-header">
+    <template v-if="isCreationMode">
+      <div class="workspace-start">
+        <section class="workspace-start__intro">
+          <h2>创作新文章</h2>
+          <p>选题确认后，工作台会接续生成标题候选、大纲、正文和素材策略。</p>
+        </section>
+
+        <div class="workspace-grid creation-grid">
+          <section class="panel form-panel creation-panel">
+            <el-form label-position="top" @submit.prevent="submitCreation">
+              <el-form-item>
+                <el-input
+                  v-model="creationForm.topic"
+                  aria-label="选题"
+                  class="topic-textarea"
+                  data-test="workspace-topic-input"
+                  maxlength="200"
+                  resize="none"
+                  show-word-limit
+                  type="textarea"
+                  :rows="3"
+                  placeholder="请输入您想创作的文章选题，例如：2026年AI如何改变工作方式"
+                />
+              </el-form-item>
+              <el-form-item label="文章风格">
+                <el-radio-group v-model="creationForm.article_style" class="style-option-grid">
+                  <el-radio
+                    v-for="option in articleStyleOptions"
+                    :key="option.value"
+                    :value="option.value"
+                    class="style-option"
+                    border
+                  >
+                    <strong>{{ option.label }}</strong>
+                  </el-radio>
+                </el-radio-group>
+              </el-form-item>
+              <el-form-item label="配图偏好">
+                <el-checkbox-group v-model="creationForm.visual_preference">
+                  <el-checkbox-button
+                    v-for="option in resolvedVisualOptions"
+                    :key="option.value"
+                    :value="option.value"
+                    :disabled="option.disabled"
+                  >
+                    {{ option.label }}{{ option.disabled ? ' · VIP' : '' }}
+                  </el-checkbox-button>
+                </el-checkbox-group>
+                <small v-if="auth.membership?.tier === 'free'" class="field-hint">
+                  免费用户仅开放低成本图片来源，升级 VIP 可使用全部来源。
+                </small>
+              </el-form-item>
+              <el-form-item label="配图方案">
+                <el-switch
+                  v-model="creationForm.asset_plan_review"
+                  active-text="生成方案后人工审阅"
+                  inactive-text="自动生成配图"
+                />
+              </el-form-item>
+              <el-button
+                type="primary"
+                :icon="MagicStick"
+                :loading="store.isCreating"
+                :disabled="!canCreateRun"
+                data-test="workspace-create-button"
+                @click="submitCreation"
+              >
+                确定并开始生成
+              </el-button>
+            </el-form>
+          </section>
+
+        </div>
+      </div>
+    </template>
+
+    <template v-else>
+      <div class="page-header">
       <div>
         <p class="eyebrow">Creation Workspace</p>
         <h2>{{ pageTitle }}</h2>
@@ -199,8 +376,8 @@ async function reviseAssetPlan() {
       </div>
       <div class="page-actions">
         <StatusPill v-if="run" :status="run.status" />
-        <el-button :icon="Refresh" @click="runId && store.load(runId)">同步</el-button>
-        <el-button :icon="Close" plain @click="runId && store.cancel(runId)">取消</el-button>
+        <el-button :icon="Refresh" @click="activeRunId && store.load(activeRunId)">同步</el-button>
+        <el-button :icon="Close" plain @click="activeRunId && store.cancel(activeRunId)">取消</el-button>
         <RouterLink v-if="run?.status === 'completed'" :to="`/editor/${run.article_id}`">
           <el-button type="primary" :icon="EditPen">进入编辑器</el-button>
         </RouterLink>
@@ -313,10 +490,10 @@ async function reviseAssetPlan() {
       </section>
 
       <aside class="right-rail">
-        <QuotaPanel />
         <EditorialQualityPanel :events="store.editorialQualityEvents" />
         <AssetStrategyPanel :assets="store.generatedAssets" />
       </aside>
     </div>
+    </template>
   </AppShell>
 </template>

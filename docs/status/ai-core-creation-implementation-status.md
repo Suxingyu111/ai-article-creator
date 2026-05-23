@@ -51,15 +51,17 @@
   - `GET /api/articles/{article_id}/assets`
   - `PATCH /api/articles/{article_id}`
   - `POST /api/articles/{article_id}/archive`
+  - `GET /api/articles` 默认排除 `archived` 文章，可通过 `status=archived` 查询已归档文章。
 - 前端完成真实数据接入：
   - 文章库页面接入 `GET /api/articles`。
+  - 文章库操作列新增“删除”按钮，调用 `POST /api/articles/{article_id}/archive` 进行安全软删除，并在成功后刷新默认列表。
   - 工作台订阅 `events?follow=true`。
   - 工作台展示 5 个 Agent 状态、标题候选、大纲、正文流式内容和素材事件。
   - 工作台不再展示固定样例标题/大纲；只有收到真实 `title.candidates.created` 或 `outline.created` 事件后才展示对应确认表单内容。
   - “确认标题”“确认大纲”按钮会根据真实任务状态启用，非法状态下不会发送请求。
   - 工作台在 `run.completed`、`run.failed`、`run.cancelled` 后主动关闭 `EventSource`，避免终态任务重复重连。
   - 文章库显示每篇文章的素材数量，并在顶部汇总当前页已落库素材。
-  - 编辑器页面读取文章详情、当前版本 Markdown 和文章素材列表。
+  - 编辑器页面读取文章详情、当前版本 Markdown 和文章素材列表；素材列表仅用于素材包下载可用性判断，页面不再渲染右侧“配图策略”面板。
 
 ## 涉及模块
 
@@ -103,6 +105,7 @@
 
 - 当前所有文章管理接口都按当前登录用户隔离。
 - 写接口继续要求 CSRF。
+- 文章删除采用归档语义：不物理删除文章版本、素材或任务事件；默认文章库列表不返回已归档文章。
 - 创建任务仍会扣减 `article_generation` 配额。
 - 配图生成当前实现为可验证的本地占位链路，后续可替换为 Pexels、对象存储或 AI 生图 provider。
 - 未配置 `DEEPSEEK_API_KEY` 时不会调用外部大模型，便于本地开发；配置后 `AIClient` 会使用 OpenAI SDK 调用 DeepSeek OpenAI 兼容接口。
@@ -124,6 +127,11 @@
   - 使用本地后端、arq worker、Redis DB 4 和前端开发服务器完成注册、创建选题、异步生成、SSE 实时事件、文章库列表、从文章库进入编辑器的完整链路。
   - 验证生成任务完成后出现 5 个 Agent 全部完成、64 条事件、正文 567 字符、文章库总数 1、编辑器可读取当前版本 Markdown。
   - 验证完成态 SSE 不再循环重连，文章库表格无桌面横向溢出，浏览器错误日志为空。
+- 2026-05-23 文章库删除按钮补充验证：
+  - 后端新增回归测试确认文章归档后从默认 `GET /api/articles` 列表隐藏，但仍可通过 `status=archived` 查询。
+  - 前端新增 `archiveArticle` API 客户端测试和 `ArticleLibraryView` 删除按钮交互测试。
+  - 已执行 `backend/.venv/bin/python -m pytest backend/tests/test_articles_api.py -q`、`npm run test:unit -- articles.test.ts ArticleLibraryView.test.ts` 和 `npm run build`，结果均通过。
+  - 浏览器验收确认 `/articles` 操作列显示“删除”按钮，确认后调用归档接口并刷新列表；截图保存在 `output/playwright/article-library-delete-action/`。
 - 2026-05-19 补充修复：
   - 修复本地开发时 `localhost` 与 `127.0.0.1` 混用导致 session cookie 不随创建任务请求发送的问题。
   - 本地开发模式下前端 API 请求改为同源 `/api`，由 Vite proxy 转发到 `VITE_API_BASE_URL` 指定的后端，避免 CORS 与 cookie 归属不一致。
@@ -273,6 +281,10 @@
   - 点击 provider 卡片会高亮当前来源，并只显示该来源在本篇文章中实际生成的素材；点击“全部素材”恢复完整素材列表。
   - 本篇未使用的 provider 会显示“本篇暂未使用”状态；点击后下方出现解释文案，提示可在新建创作配图偏好或配图方案审阅中选择该来源。
   - 新增 `AssetStrategyPanel` 组件测试覆盖 provider 筛选、恢复全部和未使用 provider 空状态；浏览器使用隔离 SQLite 后端和 Vite 前端验证点击 Mermaid 后素材列表从 4 张缩为 1 张，点击全部恢复 4 张，点击 Unsplash 显示未使用说明，console error 为空。
+- 2026-05-23 文章编辑页配图策略面板移除：
+  - 根据浏览器标注反馈，`EditorView` 不再渲染右侧 `AssetStrategyPanel`，编辑器正文区域改为单列布局。
+  - 编辑页顶部“素材包”下载能力保留，继续通过文章素材列表判断是否存在可下载素材。
+  - 新增 `EditorView` 单元测试覆盖编辑页不再渲染素材策略面板；已执行 `npm run test:unit -- EditorView.test.ts`，结果通过。
 - 2026-05-22 Editorial Intelligence Layer 实现补充：
   - 根据 `docs/design/article-editorial-intelligence-layer-design.md` 和 `docs/plans/editorial-intelligence-implementation-plan.md` 完成首批实现，保持用户可见 5 个智能体不变，在内部新增编辑质量增强层。
   - 新增 `backend/app/ai/editorial_schemas.py`，定义 `EditorialBrief`、`ReaderJourneyPlan`、`EditorialQualityReport`、`BodyQualityReport`、`ClaimLedger`、`VisualNarrativeReport`、`VisionQualityResult` 和 `FinalEditorialQualityReport`。
@@ -383,6 +395,10 @@
   - 浏览器最终验收使用隔离 SQLite 后端、`ARTICLE_GENERATION_DISPATCH_MODE=local`、`ASSET_PROVIDER_MOCK_MODE=true`、`ASSET_GENERATION_MAX_CONCURRENCY=3`、`MAX_ASSET_SLOTS_PER_ARTICLE=4` 和 Vite 前端完成注册、新建自动生成任务、等待任务完成、工作台检查 5 个主智能体、查询日志和事件、进入编辑器检查图片加载。
   - 浏览器验收任务 `run_dbea182af7844f14970c1b9f0511d7b4` 已完成，文章 `article_e304260287764573b32321e5406f907d` 生成 5 条智能体日志、166 条 SSE 事件，事件流包含 `asset.parallel.started` 与 `asset.parallel.completed`；编辑器正文 4 张图片全部 `complete=true` 且自然尺寸为 `1200 x 675`。
   - 验收截图和摘要保存在 `output/playwright/agent-orchestration-refactor/`：`01-workspace-five-agents-completed.png`、`02-editor-parallel-assets-loaded.png`、`03-api-events-and-agent-logs.png`、`browser-validation-summary.json`；浏览器 console error/warning 为空。
+- 2026-05-23 前端创作确认默认策略调整：
+  - 根据创作工作台 UI 标注反馈，前端创建态已移除“确认模式”选择项，用户不再手动切换 `auto` 或 `required`。
+  - 前端创建任务时默认显式提交 `hitl_mode=required`，新任务进入标题和大纲确认流程；后端 API schema 的默认值仍保持 `auto`，用于兼容其他未显式传入 `hitl_mode` 的调用方。
+  - 已通过 `npm run test:unit -- WorkspaceView.test.ts`、`npm run build` 和 Playwright 浏览器验收确认前端表单不再显示确认模式控件，验收截图为 `output/playwright/remove-hitl-mode/workspace-no-hitl-mode.png`。
 
 ## 已知限制
 

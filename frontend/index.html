@@ -5,6 +5,35 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>frontend</title>
+    <style>
+      #app .workspace-heading {
+        display: none !important;
+        visibility: hidden !important;
+        height: 0 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        overflow: hidden !important;
+      }
+    </style>
+    <script>
+      ;(function () {
+        function removeWorkspaceHeadings() {
+          document.querySelectorAll('.workspace-heading').forEach(function (node) {
+            node.remove()
+          })
+        }
+
+        removeWorkspaceHeadings()
+        document.addEventListener('DOMContentLoaded', removeWorkspaceHeadings)
+
+        if ('MutationObserver' in window) {
+          new MutationObserver(removeWorkspaceHeadings).observe(document.documentElement, {
+            childList: true,
+            subtree: true,
+          })
+        }
+      })()
+    </script>
   </head>
   <body>
     <div id="app"></div>
