@@ -1,0 +1,23 @@
+title = "AI Article Creator gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Repository placeholders and test fixtures"
+paths = [
+  '''frontend/package-lock\.json''',
+]
+regexes = [
+  '''sk_test_mock''',
+  '''sk_test_placeholder''',
+  '''whsec_mock''',
+  '''correct-horse-battery-staple''',
+  '''<your_[a-z_]+>''',
+  '''whsec_xxx''',
+  '''run_xxx''',
+  '''article_xxx''',
+  '''version_xxx''',
+  '''asset_xxx''',
+  '''aglog_xxx''',
+]

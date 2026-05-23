@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import StaticPool
 
 from app.api.routes.article_runs import get_event_stream_sessionmaker
+from app.core.config import Settings
 from app.core.db import get_session
 from app.core.identifiers import new_prefixed_id
 from app.main import create_app
@@ -71,6 +72,10 @@ async def test_agent_execution_logger_records_one_success_log_with_sanitized_pay
             session=session,
             sessionmaker=testing_session,
             events=RunEventPublisher(session=session),
+            settings=Settings(
+                agent_execution_log_payload_enabled=True,
+                agent_execution_log_prompt_enabled=True,
+            ),
         )
 
         async with logger.observe_agent(

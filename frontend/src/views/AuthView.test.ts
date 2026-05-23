@@ -53,6 +53,22 @@ describe('AuthView', () => {
     })
   })
 
+  it('keeps login and register forms empty by default', async () => {
+    const wrapper = mount(AuthView, {
+      global: {
+        stubs: elementStubs(),
+      },
+    })
+
+    const inputs = wrapper.findAll('input')
+    expect(inputs.map((input) => input.element.value)).toEqual(['', ''])
+
+    await clickButton(wrapper, '注册')
+
+    const registerInputs = wrapper.findAll('input')
+    expect(registerInputs.map((input) => input.element.value)).toEqual(['', '', ''])
+  })
+
   it('sends users to the home page after login even when a redirect query exists', async () => {
     routeState.query = { redirect: '/workspace' }
     const wrapper = mount(AuthView, {
@@ -65,8 +81,8 @@ describe('AuthView', () => {
     await flushPromises()
 
     expect(login).toHaveBeenCalledWith({
-      email: 'creator@example.com',
-      password: 'correct-horse-battery-staple',
+      email: '',
+      password: '',
     })
     expect(push).toHaveBeenCalledWith('/')
     expect(push).not.toHaveBeenCalledWith('/workspace')
@@ -85,9 +101,9 @@ describe('AuthView', () => {
     await flushPromises()
 
     expect(register).toHaveBeenCalledWith({
-      email: 'creator@example.com',
-      password: 'correct-horse-battery-staple',
-      display_name: '内容创作者',
+      email: '',
+      password: '',
+      display_name: '',
     })
     expect(push).toHaveBeenCalledWith('/')
     expect(push).not.toHaveBeenCalledWith('/articles')

@@ -820,7 +820,9 @@ npm run dev
 | `VIP_ALLOWED_IMAGE_PROVIDERS` | VIP 用户允许使用的 provider。 |
 | `VIP_MAX_CONCURRENT_RUNS` | VIP 最大并发创作任务数。 |
 | `VIP_MAX_ASSET_SLOTS_PER_ARTICLE` | VIP 单篇文章最大素材槽位数。 |
-| `ADMIN_MEMBERSHIP_BYPASS_ENABLED` | 管理员是否跳过会员额度限制。 |
+| `ADMIN_MEMBERSHIP_BYPASS_ENABLED` | 管理员是否跳过会员额度限制，默认 `false`；本地 demo 或运营补偿需显式开启。 |
+| `AGENT_EXECUTION_LOG_PAYLOAD_ENABLED` | 是否记录脱敏后的结构化 input/output payload，默认 `false`；生产需按隐私策略显式开启。 |
+| `AGENT_EXECUTION_LOG_PROMPT_ENABLED` | 是否记录脱敏和截断后的 prompt，默认 `false`；生产需按隐私策略显式开启。 |
 
 ### 前端配置
 
@@ -1040,6 +1042,9 @@ VITE_API_BASE_URL=https://api.example.com
 | --- | --- |
 | `backend/README.md` | 后端配置、运行、迁移、AI、Stripe、素材和存储配置细节。 |
 | `frontend/README.md` | 前端运行、配置、代理和验证命令。 |
+| `SECURITY.md` | 漏洞报告、安全边界和密钥泄露处置。 |
+| `CONTRIBUTING.md` | 贡献流程、本地开发、验证和 PR 要求。 |
+| `CHANGELOG.md` | 版本变化和安全更新记录。 |
 | `docs/api/backend-initial-api.md` | 后端基础接口。 |
 | `docs/api/user-module-api.md` | 用户模块接口。 |
 | `docs/api/vip-membership-api.md` | VIP 会员和支付接口。 |
@@ -1049,9 +1054,35 @@ VITE_API_BASE_URL=https://api.example.com
 | `docs/design/article-agent-orchestration-refactor-design.md` | 多智能体编排重构设计。 |
 | `docs/design/article-multi-source-image-service-design.md` | 多来源图片服务设计。 |
 | `docs/design/article-human-ai-collaboration-extension-design.md` | 人机协作和 AI 编辑扩展设计。 |
+| `docs/design/open-source-readiness-and-security-design.md` | 开源就绪、安全治理和发布前验收方案。 |
+| `docs/process/release-checklist.md` | 开源发布和生产发布检查清单。 |
 | `docs/status/ai-core-creation-implementation-status.md` | AI 核心创作当前实现状态。 |
+| `docs/status/open-source-readiness-implementation-status.md` | 开源就绪与安全治理实现状态。 |
 | `docs/status/frontend-initialization-status.md` | 前端当前实现状态。 |
 | `docs/status/backend-initialization-status.md` | 后端当前实现状态。 |
+
+## 开源安全自检
+
+正式公开仓库前，至少完成以下检查：
+
+```bash
+git status --short --untracked-files=all
+git ls-files
+go run github.com/zricethezav/gitleaks/v8@latest detect --redact --source . --config .gitleaks.toml
+cd backend && .venv/bin/ruff check app tests
+cd backend && .venv/bin/python -m pytest
+npm run test:unit --prefix frontend
+npm run build --prefix frontend
+npm audit --prefix frontend --audit-level=moderate
+```
+
+检查重点：
+
+- `git ls-files` 中不能出现 `.env`、`.env.local`、数据库文件、生成素材、虚拟环境、构建产物或临时日志。
+- 真实 API key、Stripe secret、Webhook secret、云厂商密钥、OAuth client secret 和私钥只能存在于本地 `.env`、部署平台 secret store 或 GitHub Secrets。
+- 前端只允许使用可公开的 `VITE_` 配置，不要把服务端密钥放进前端环境变量。
+- 生产部署必须设置真实 `CORS_ORIGINS`，HTTPS 环境必须设置 `COOKIE_SECURE=true`。
+- GitHub 仓库公开后，手动开启 secret scanning、push protection、Dependabot alerts 和 branch protection。
 
 ## 贡献指南
 

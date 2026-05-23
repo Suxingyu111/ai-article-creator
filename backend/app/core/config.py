@@ -216,11 +216,11 @@ class Settings(BaseSettings):
         validation_alias="AGENT_EXECUTION_LOG_ENABLED",
     )
     agent_execution_log_payload_enabled: bool = Field(
-        default=True,
+        default=False,
         validation_alias="AGENT_EXECUTION_LOG_PAYLOAD_ENABLED",
     )
     agent_execution_log_prompt_enabled: bool = Field(
-        default=True,
+        default=False,
         validation_alias="AGENT_EXECUTION_LOG_PROMPT_ENABLED",
     )
     agent_execution_log_max_prompt_bytes: int = Field(
@@ -300,7 +300,7 @@ class Settings(BaseSettings):
         validation_alias="VIP_MAX_ASSET_SLOTS_PER_ARTICLE",
     )
     admin_membership_bypass_enabled: bool = Field(
-        default=True,
+        default=False,
         validation_alias="ADMIN_MEMBERSHIP_BYPASS_ENABLED",
     )
     s3_endpoint: str | None = Field(default=None, validation_alias="S3_ENDPOINT")
