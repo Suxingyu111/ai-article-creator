@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { archiveArticle, listArticleAssets, listArticles } from './articles'
+import { archiveArticle, createArticleVersion, listArticleAssets, listArticles } from './articles'
 
 describe('articles API client', () => {
   afterEach(() => {
@@ -111,5 +111,47 @@ describe('articles API client', () => {
       }),
     )
     expect(result.status).toBe('archived')
+  })
+
+  it('creates a new article version for manual workspace saves', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          article_id: 'article_123',
+          version_id: 'version_2',
+          version_no: 2,
+          status: 'completed',
+        }),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        },
+      ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await createArticleVersion('article_123', {
+      base_version_id: 'version_1',
+      title: '新标题',
+      content_markdown: '# 新标题\n\n新正文',
+      content_json: { type: 'document' },
+      save_reason: 'manual_edit',
+    })
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/api/articles/article_123/versions'),
+      expect.objectContaining({
+        method: 'POST',
+        credentials: 'include',
+        body: JSON.stringify({
+          base_version_id: 'version_1',
+          title: '新标题',
+          content_markdown: '# 新标题\n\n新正文',
+          content_json: { type: 'document' },
+          save_reason: 'manual_edit',
+        }),
+      }),
+    )
+    expect(result.version_id).toBe('version_2')
   })
 })

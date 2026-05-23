@@ -65,8 +65,6 @@ export const useArticleRunsStore = defineStore('articleRuns', {
 
       try {
         const created = await createArticleRun(payload)
-        await this.load(created.run_id)
-        this.connectEvents(created.run_id)
         return created
       } catch (error) {
         this.error = normalizeError(error)
@@ -258,6 +256,36 @@ export const useArticleRunsStore = defineStore('articleRuns', {
       this.eventSource = source
     },
 
+    replaceEventSnapshot(events: ArticleRunEvent[]) {
+      this.disconnectEvents()
+      this.events = normalizeEvents(events)
+      this.streamingMarkdown = ''
+      this.titleCandidates = []
+      this.generatedOutline = []
+      this.generatedAssets = []
+      this.assetPlanSlots = []
+      this.editorialQualityEvents = []
+      this.resolvedArticleStyle = null
+
+      for (const event of this.events) {
+        this.applyRunEvent(event)
+      }
+    },
+
+    resetRunTransient() {
+      this.disconnectEvents()
+      this.currentRun = null
+      this.events = []
+      this.streamingMarkdown = ''
+      this.titleCandidates = []
+      this.generatedOutline = []
+      this.generatedAssets = []
+      this.assetPlanSlots = []
+      this.editorialQualityEvents = []
+      this.resolvedArticleStyle = null
+      this.error = null
+    },
+
     disconnectEvents() {
       this.eventSource?.close()
       this.eventSource = null
@@ -360,6 +388,14 @@ function upsertRun(runs: ArticleRunDetail[], run: ArticleRunDetail) {
   }
 
   runs.unshift(run)
+}
+
+function normalizeEvents(events: ArticleRunEvent[]) {
+  const byId = new Map<string, ArticleRunEvent>()
+  for (const event of events) {
+    byId.set(event.id, event)
+  }
+  return [...byId.values()].sort((left, right) => left.sequence - right.sequence)
 }
 
 function normalizeAssetPlanSlots(slots: VisualAssetPlanSlot[]) {

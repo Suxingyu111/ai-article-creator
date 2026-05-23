@@ -46,16 +46,6 @@ const assistant = reactive<{
   suggestion: null,
 })
 
-watch(
-  () => props.markdown,
-  (value) => {
-    localMarkdown.value = value?.trim() ?? ''
-    selectedText.value = ''
-    selectedBlockId.value = null
-    assistant.suggestion = null
-  },
-)
-
 const markdownContent = computed(() => localMarkdown.value.trim())
 const renderedBlocks = computed(() => parseMarkdownBlocks(markdownContent.value))
 const assistantAllowed = computed(
@@ -75,19 +65,26 @@ const editor = useEditor({
       placeholder: '开始整理正文、配图说明和局部重写结果。',
     }),
   ],
-  content: `
-    <h2>AI 如何重塑个人知识管理</h2>
-    <p>当收藏夹越来越像仓库，真正稀缺的已经不是信息，而是把信息转化为行动的能力。</p>
-    <blockquote>首版编辑器以 Tiptap JSON 为内部结构，后续可接入版本保存、Markdown 导出和 HTML 导出。</blockquote>
-    <h3>从信息收集到任务闭环</h3>
-    <p>创作者需要的是一个能理解选题、组织结构、补齐素材并留下可追踪过程的协作系统。</p>
-  `,
+  content: '',
   editorProps: {
     attributes: {
       class: 'article-editor',
     },
   },
 })
+
+watch(
+  () => props.markdown,
+  (value) => {
+    localMarkdown.value = value?.trim() ?? ''
+    selectedText.value = ''
+    selectedBlockId.value = null
+    assistant.suggestion = null
+    if (!localMarkdown.value) {
+      editor.value?.commands.clearContent(false)
+    }
+  },
+)
 
 onBeforeUnmount(() => {
   editor.value?.destroy()

@@ -43,7 +43,7 @@ describe('HomeView', () => {
     expect(wrapper.text()).not.toContain('Final Draft')
   })
 
-  it('uses concise publishing-focused hero copy and an editorial process motif', () => {
+  it('uses concise publishing-focused hero copy without the editorial process motif', () => {
     const wrapper = mount(HomeView, {
       global: {
         stubs: elementStubs(),
@@ -52,8 +52,8 @@ describe('HomeView', () => {
 
     expect(wrapper.text()).toContain('输入一个选题，生成可发布的图文稿')
     expect(wrapper.text()).toContain('从灵感到交付，只保留你真正需要确认的节点')
-    expect(wrapper.find('.home-process-mark').exists()).toBe(true)
-    expect(wrapper.find('.home-process-mark').text()).toContain('选题')
+    expect(wrapper.find('.home-process-mark').exists()).toBe(false)
+    expect(wrapper.find('[aria-label="选题到成稿流程图"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('进入完整图文创作工作台')
   })
 })

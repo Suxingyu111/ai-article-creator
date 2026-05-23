@@ -74,7 +74,11 @@ class ArticleRunService:
             id=new_prefixed_id("article"),
             user_id=self.current_user.id,
             topic=payload.topic,
-            status=ArticleStatus.generating.value,
+            status=(
+                ArticleStatus.generating.value
+                if payload.hitl_mode == "auto"
+                else ArticleStatus.draft.value
+            ),
         )
         run = ArticleRun(
             id=new_prefixed_id("run"),
@@ -242,6 +246,13 @@ class ArticleRunService:
         run = await self._get_owned_run(run_id)
         if run.status != RunStatus.waiting_outline.value:
             self._raise_invalid_state(run, expected=RunStatus.waiting_outline)
+        article = await self.session.get(Article, run.article_id)
+        if article is None:
+            raise AppError(
+                status_code=500,
+                code="article_missing",
+                detail="创作任务关联文章不存在。",
+            )
         previous = run.status
         outline = [item.model_dump(mode="json") for item in payload.outline]
         run.approved_outline_json = outline
@@ -253,6 +264,7 @@ class ArticleRunService:
             },
         }
         run.status = RunStatus.generating_body.value
+        article.status = ArticleStatus.generating.value
         await self._append_event(
             run_id=run.id,
             event="run.status.changed",

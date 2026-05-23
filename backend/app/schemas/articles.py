@@ -3,7 +3,16 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.enums import ArticleStatus, ArticleVersionStatus
+from app.models.enums import ArticleStatus, ArticleVersionStatus, RunStatus
+
+ArticleListActionKind = Literal[
+    "continue_title",
+    "continue_outline",
+    "view_progress",
+    "edit",
+    "view_failed",
+    "view_cancelled",
+]
 
 
 class ArticleListItem(BaseModel):
@@ -13,6 +22,10 @@ class ArticleListItem(BaseModel):
     status: ArticleStatus
     current_version_id: str | None
     latest_run_id: str | None
+    latest_run_status: RunStatus | None = None
+    display_status: str
+    progress_percent: int | None = None
+    action_kind: ArticleListActionKind
     asset_count: int
     updated_at: datetime
 
@@ -45,6 +58,7 @@ class ArticleDetail(BaseModel):
     current_version_id: str | None
     current_version: ArticleVersionRead | None
     latest_run_id: str | None
+    latest_run_status: RunStatus | None = None
     asset_count: int
     created_at: datetime
     updated_at: datetime
@@ -52,6 +66,18 @@ class ArticleDetail(BaseModel):
 
 class ArticleUpdateRequest(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=255)
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class ArticleVersionCreateRequest(BaseModel):
+    base_version_id: str = Field(..., min_length=1, max_length=40)
+    title: str | None = Field(default=None, min_length=1, max_length=255)
+    content_markdown: str = Field(..., min_length=1)
+    content_json: dict[str, Any] | None = None
+    save_reason: Literal["manual_edit", "ai_assistant", "asset_revision", "autosave"] = (
+        "manual_edit"
+    )
 
     model_config = ConfigDict(extra="forbid")
 

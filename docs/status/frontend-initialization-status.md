@@ -1,6 +1,6 @@
 # 前端项目初始化状态
 
-更新时间：2026-05-22
+更新时间：2026-05-23
 
 ## 已完成范围
 
@@ -17,8 +17,10 @@
   - `/login`：真实登录/注册页。
   - `/articles`：文章库。
   - `/articles/new`：历史兼容地址，已重定向到 `/workspace`。
-  - `/workspace/:runId?`：创作工作台；无 `runId` 时展示创作设定表单，有 `runId` 时展示标题、大纲、正文和素材生成过程。
-  - `/editor/:articleId?`：文章编辑页。
+  - `/workspace`：创作工作台创建态；展示创作设定表单。
+  - `/workspace/runs/:runId`：创作工作台生成态或完成态；生成完成后直接加载最终图文文章和编辑功能。
+  - `/workspace/articles/:articleId`：文章完成态直接编辑入口；当没有可用 `latest_run_id` 或旧链接兼容时使用。
+  - `/workspace/:runId`、`/editor/:articleId?`：历史兼容地址，已重定向到新的工作台路由。
   - `/billing`：会员中心。
   - `/settings`：账户设置。
   - `/admin`：真实用户管理后台。
@@ -32,7 +34,8 @@
 - 2026-05-22 全局 UI 已从浅米色后台风格调整为更贴近文章创作的编辑室风格：使用墨色主导航、杂志感标题字体、纸张/稿件预览视觉、白色内容面板、弱纹理背景和统一的黑/玫红/青绿强调色。
 - 2026-05-22 根据浏览器标注反馈，首页选题输入框和“开始创作”按钮已调整为横跨首页 hero 区域并按整页居中展示。
 - 2026-05-23 根据浏览器标注反馈，首页“文章创作工作台预览”卡片已删除，首页只保留平台标题、介绍、选题输入框和“开始创作”按钮。
-- 2026-05-23 根据联网调研和 Context7 Vue 文档复核，首页首屏文案已调整为“输入一个选题，生成可发布的图文稿”，并新增轻量编辑流程纹样展示选题、标题、大纲、正文和配图链路。
+- 2026-05-23 根据联网调研和 Context7 Vue 文档复核，首页首屏文案已调整为“输入一个选题，生成可发布的图文稿”；随后根据浏览器标注反馈删除选题、标题、大纲、正文和配图的流程纹样，首页首屏只保留文案与选题输入操作。
+- 2026-05-23 根据入口生命周期约定，登录和注册成功后统一跳转首页 `/`；登录页不再消费 `redirect` query 跳转到文章库或工作台。
 - 2026-05-22 根据浏览器标注反馈，顶部用户入口已去掉默认态会员文字徽章和下拉箭头，仅保留圆形头像；会员等级继续在悬浮菜单内展示。
 - 2026-05-22 根据浏览器标注反馈，顶部导航中的 `/workspace` 入口展示文案已由“创作工作台”精简为“创作”。
 - 2026-05-22 根据浏览器标注反馈，创作工作台已移除右侧“会员额度”卡片；会员额度信息仍保留在会员中心页面查看。
@@ -47,8 +50,8 @@
 - 2026-05-23 根据浏览器标注反馈，创作表单已移除“自定义语气补充”输入项，创建任务时不再提交隐藏默认语气值。
 - 2026-05-23 根据浏览器标注反馈，创作表单已移除“发布平台”选择项，创建任务时不再显式提交隐藏默认发布平台。
 - 2026-05-23 根据浏览器标注反馈，创作表单已移除“期望字数”输入项，创建任务时不再显式提交隐藏默认字数。
-- 2026-05-23 根据浏览器标注反馈，创作表单已移除“确认模式”选择项，创建任务默认改为标题和大纲都需要确认。
-- 2026-05-23 根据浏览器标注反馈，顶部导航已移除“文章编辑”入口；编辑器页面保留路由访问，文章库中的“编辑”按钮继续跳转到编辑页。
+- 2026-05-23 根据文章创作入口生命周期设计，创作表单继续隐藏“确认模式”选择项，但创建任务默认使用 `hitl_mode=required`；首页输入选题只进入工作台创建态，不再自动创建任务，用户需要在工作台点击“生成标题和大纲”后才开始生成。
+- 2026-05-23 根据浏览器标注反馈，顶部导航已移除“文章编辑”入口；编辑能力已并入创作工作台完成态，文章库中的“编辑”按钮优先跳转到 `/workspace/runs/{latest_run_id}`，回到创作完成后生成的页面。
 - 2026-05-23 根据浏览器标注反馈，顶部导航已移除“历史订单”入口；历史订单页面保留路由访问，会员中心中的“历史订单”按钮继续跳转到历史订单页面。
 - 2026-05-23 根据浏览器标注反馈，历史订单页面已移除“账单门户”入口；该页面仅保留订单刷新、列表、详情和发票入口。
 - 2026-05-23 根据浏览器标注反馈，会员中心顶部已移除“打开账单门户”入口；页面顶部仅保留“历史订单”入口。
@@ -57,6 +60,7 @@
 - 2026-05-23 根据浏览器标注反馈，文章库页面顶部已移除“新建创作”入口；创建文章统一从首页或“创作”导航进入工作台。
 - 2026-05-23 根据浏览器标注反馈，文章库操作列已新增“删除”按钮；删除会调用归档接口，默认文章库列表不再返回已删除/已归档文章。
 - 2026-05-23 根据浏览器标注反馈，文章编辑页已移除右侧“配图策略”面板，编辑区域改为单列展示；顶部“素材包”下载能力保留。
+- 2026-05-23 根据浏览器标注反馈，创作工作台创建态“配图偏好”已按会员权益区分：可选来源排在前面、不可选来源排在后面并禁用显示 `VIP` 标记；新增“全选可用来源 / 全选全部来源”按钮，免费用户默认只全选当前可用来源，VIP/admin 默认全选全部可用来源。
 - 使用页面路由懒加载，并按组件注册 Element Plus，避免初始化阶段把全部页面和整套组件库打入首包。
 - 建立工作台组件：
   - `AgentTimeline`
@@ -76,8 +80,9 @@
 - 管理后台已接入真实用户列表、禁用/恢复用户和配额补偿。
 - 文章库已接入真实文章列表接口，默认不展示已归档文章；已归档文章仍可通过 `status=archived` 查询。
 - 创作工作台已接入真实 `runId` 加载和 SSE 连接；当未传入 `runId` 时，会展示创作设定表单并可直接创建任务。
-- 标题确认和大纲确认已经接入后端初始化 API，但真实 LangGraph resume 尚未由后端实现。
-- 编辑器当前完成 Tiptap 骨架、基础排版、生成配图正文内联展示、Markdown 导出和素材包 ZIP 下载；尚未接入文章版本保存、局部重写、手动素材插入、HTML 导出。
+- 标题确认和大纲确认是当前默认创作链路的必经步骤；前端创建任务默认提交 `hitl_mode=required`，任务会依次停在标题确认和大纲确认，用户确认大纲后才开始正文与配图生成。
+- 创作工作台完成态已承接编辑页能力，支持最终图文文章展示、复制富文本、导出 Markdown、素材包 ZIP 下载和 AI 编辑建议应用后的版本刷新；手动素材插入、HTML 导出仍未实现。
+- 创作工作台创建态提交前会用会员快照 `allowed_providers` 过滤 `visual_preference`，避免免费用户通过前端状态残留提交 VIP-only 图片来源；后端仍是最终权限校验边界。
 - Tiptap、Iconify 等依赖仍有独立分包体积，后续接入更多编辑器能力时建议继续拆分编辑器和后台模块。
 
 ## 涉及模块
@@ -162,8 +167,9 @@
   - 已执行 `npm run test:unit -- HomeView.test.ts`，结果通过。
 - 2026-05-23 首页首屏文案与图案重设计：
   - 参考 WRITER、Copy.ai、Byword 等 AI 内容平台首页表达，首屏从泛化“AI Studio / 工作台”改为更直接的“可发布图文稿”价值表达。
-  - 通过 Context7 查询 Vue 3 模板条件渲染与 SFC 写法，当前实现直接移除旧装饰卡片 DOM，只保留新的 `.home-process-mark` 编辑流程纹样。
-  - `HomeView` 单元测试新增新版文案、流程纹样和旧标题文案移除断言；已执行 `npm run test:unit -- HomeView.test.ts`，结果通过。
+  - 通过 Context7 查询 Vue 3 模板条件渲染与 SFC 写法，曾直接移除旧装饰卡片 DOM 并加入 `.home-process-mark` 编辑流程纹样。
+  - 2026-05-23 根据浏览器标注反馈，`.home-process-mark` 编辑流程纹样已删除，`HomeView` 单元测试改为覆盖该元素和 `aria-label="选题到成稿流程图"` 不再渲染。
+  - 已执行 `npm run test:unit -- HomeView.test.ts WorkspaceView.test.ts`，结果通过。
 - 2026-05-22 顶部头像入口默认态精简：
   - `AppShell` 单元测试新增默认态头像触发器只显示头像文本、会员等级仍保留在悬浮菜单内的断言。
   - 已执行 `npm run test:unit -- AppShell.test.ts` 和 `npm run build`，结果均通过。
@@ -242,7 +248,7 @@
 - 2026-05-23 顶部导航文章编辑入口移除：
   - `AppShell` 单元测试新增顶部导航不再渲染 `topnav-link-editor`，且导航文本不再包含“文章编辑”的断言。
   - 已执行 `npm run test:unit -- AppShell.test.ts` 和 `npm run build`，结果均通过。
-  - 浏览器验收使用 1428x880 视口确认 `/editor` 页面顶部导航不再包含“文章编辑”；文章库仍保留行内“编辑”按钮，并跳转到 `/editor/{article_id}`。
+  - 浏览器验收使用 1428x880 视口确认 `/editor` 页面顶部导航不再包含“文章编辑”；文章库仍保留行内“编辑”按钮，当前已完成文章优先跳转到 `/workspace/runs/{latest_run_id}`。
   - 验收截图：`output/playwright/remove-editor-nav/editor-without-editor-nav.png`、`output/playwright/remove-editor-nav/article-library-edit-entry.png`。
 - 2026-05-23 顶部导航历史订单入口移除：
   - `AppShell` 单元测试新增顶部导航不再渲染 `topnav-link-orders`，且导航文本不再包含“历史订单”的断言。
@@ -284,6 +290,40 @@
   - 新增 `removeWorkspaceHeadings` 全局清理器，`main.ts` 会在 Vue 挂载前先清理一次并启动观察器，`AppShell` 挂载后复用同一套清理器；清理器使用引用计数，避免组件卸载误关闭入口层兜底。
   - 强化 `.workspace-heading`、`.main-panel > .workspace-heading` 和 `.app-shell > .main-panel > .workspace-heading` 的隐藏规则；`index.html` 也加入首屏内联隐藏规则和 MutationObserver，覆盖管理后台等仍处于旧 Vue 壳的页面。
   - 已确认 `localhost:5174/src/layouts/AppShell.vue` 当前服务源码不渲染 `.workspace-heading`、`个人工作区` 或 `AI 图文创作平台`；已执行 `npm run test:unit -- AppShell.test.ts removeWorkspaceHeadings.test.ts`、`npm run build` 和 `git diff --check`，结果均通过。
+- 2026-05-23 创作工作台与编辑器一体化首批实现：
+  - 根据 `docs/design/article-creation-workspace-editor-convergence-design.md`，`WorkspaceView` 已支持 run 完成后自动加载 `GET /api/articles/{article_id}` 和 `GET /api/articles/{article_id}/assets`，并在创作页完成态直接展示最终图文文章。
+  - 完成态顶部已迁移编辑页的“复制富文本”“导出 Markdown”“素材包”操作；完成态不再展示“标题确认”“大纲编辑”和“进入编辑器”按钮。
+  - 新增显式路由 `/workspace/runs/:runId` 和 `/workspace/articles/:articleId`；旧 `/workspace/:runId` 与 `/editor/:articleId` 保留 redirect 兼容。
+  - 文章库中生成中文章进入 `/workspace/runs/{run_id}`，已完成文章点击“编辑”优先进入 `/workspace/runs/{latest_run_id}` 的完成态工作台；只有缺少 `latest_run_id` 时才兜底进入 `/workspace/articles/{article_id}`。
+  - 该批次曾短暂把前端创建任务恢复为 `hitl_mode=auto`；后续创作入口生命周期修正已改回默认 `hitl_mode=required`，首页不再直接触发自动创作。
+  - 新增 `createArticleVersion()` API client 和类型定义，对接后端手动保存版本接口。
+  - 完成态和直接文章编辑路由不再订阅对应 `latest_run_id` 的完整历史 SSE 事件流；页面会基于最终 `ArticleVersion.content_json.editorial_quality`、`editorial_style` 和素材列表生成轻量摘要事件，避免几千条历史事件逐条回放导致浏览器卡死。
+  - 浏览器验收使用隔离 SQLite 后端、`ARTICLE_GENERATION_DISPATCH_MODE=local`、`ASSET_PROVIDER_MOCK_MODE=true`、`MAX_ASSET_SLOTS_PER_ARTICLE=3` 和 Vite 前端完成注册、新建任务、自动生成文章、完成态工作台编辑、文章库编辑入口、旧 `/editor/{article_id}` 跳转兼容、Markdown 导出和素材包下载。
+  - 验收任务 `run_192c19b89975419494e7a64ed8c9b6b6` 已完成，文章 `article_6f73cb14cf7442acb27d5be708a89733` 最终 Markdown 包含图片标记，页面检测到 3 张正文图片全部 `complete=true` 且自然尺寸为 `1200 x 675`。
+  - 验收确认完成态不再出现“标题确认”“大纲编辑”和“进入编辑器”；浏览器 console error 为空，4xx/5xx API 响应为空。导航造成的 `net::ERR_ABORTED` 请求取消仅出现在页面切换和外部 Iconify 图标请求上，不影响功能结果。
+  - 已执行 `npm run test:unit`、`npm run build`、`backend/.venv/bin/python -m pytest tests/test_articles_api.py tests/test_article_runs.py -q`、`backend/.venv/bin/ruff check app tests` 和浏览器验收；截图和摘要保存在 `output/playwright/workspace-editor-convergence/`。
+- 2026-05-23 创作入口生命周期修正：
+  - 根据 `docs/design/article-creation-entry-lifecycle-design.md`，首页输入选题后只跳转到 `/workspace?topic=...` 并预填创建表单，不创建 `article_run`，也不打开 SSE。
+  - 顶部导航“创作”始终进入 `/workspace` 初始页，并清理当前工作台缓存的任务态、事件和流式正文；刷新 `/workspace/runs/{run_id}` 或 `/workspace/articles/{article_id}` 时仍保留当前查看对象。
+  - 文章库“编辑”优先进入 `/workspace/runs/{latest_run_id}` 的完成态工作台，保留用户创作完成后的页面语境；直接访问 `/workspace/articles/{article_id}` 时仍只读取文章详情和素材列表，不自动订阅 `events?follow=true`。
+  - 文章库列表项开始使用后端派生的 `display_status`、`progress_percent`、`action_kind` 和 `latest_run_status`：已完成文章显示“编辑”，生成中文章显示“进度”，等待标题/大纲确认显示“继续选择”，失败任务显示“查看问题”。
+  - 当前创建按钮文案调整为“生成标题和大纲”，默认提交 `hitl_mode=required`，用户确认大纲后才进入正文创作和配图生成。
+- 2026-05-23 创作工作台渐进式步骤展示：
+  - `WorkspaceView` 中标题确认、大纲编辑、正文流式生成和配图方案审阅不再一进入 run 路由就全部展示，而是按任务状态和已确认内容逐步出现。
+  - 标题生成中只展示标题步骤；标题确认后隐藏标题确认框并只展示大纲步骤；大纲确认后隐藏标题和大纲确认框，直接展示正文流式面板；配图方案只在 `waiting_asset_plan` 时展示。
+  - 当前正在执行或等待用户处理的步骤会添加 `is-current-step`，并展示“正在生成标题候选”“等待你确认大纲”“正在生成正文”等状态提示，方便用户理解当前 AI 正在做什么。
+  - `ArticleEditorPane` 在正文尚未开始生成、`markdown` 为空时不再预设示例正文，只保留空白编辑区，避免用户误以为系统已经生成了默认文章。
+  - 新增 `WorkspaceView` 单元测试覆盖 running、waiting_outline 和 generating_body 三个阶段的独占式步骤展示与当前步骤高亮；新增 `ArticleEditorPane` 单元测试覆盖空正文不渲染预设文案。
+- 2026-05-23 首页流程纹样移除与配图偏好会员分层：
+  - 首页已删除 `.home-process-mark` 流程纹样，避免首屏在输入框上方额外展示“选题、标题、大纲、正文、配图”胶囊。
+  - 创作工作台创建态根据 `auth.membership.allowed_providers` 将可用图片来源排在前面，不可用来源排在后面并禁用；免费用户按钮显示“全选可用来源”，VIP/admin 显示“全选全部来源”。
+  - 创建任务提交前会重新过滤 `visual_preference`，免费用户默认只提交可用来源，VIP/admin 默认提交全部可用来源。
+  - 新增 `HomeView` 和 `WorkspaceView` 单元测试覆盖流程纹样删除、免费用户来源排序/禁用、VIP 全选和提交 payload；已执行 `npm run test:unit -- HomeView.test.ts WorkspaceView.test.ts`，结果通过。
+- 2026-05-23 文章编辑页卡死修复：
+  - 根因：完成态文章编辑页为了恢复左侧智能体过程和右侧内容质量面板，打开 `events?follow=true` 回放完整历史事件；真实任务可能有数千条事件，前端逐条写入响应式数组并多次扫描，造成浏览器主线程明显卡顿。
+  - 修复：完成态 run 和 `/workspace/articles/{article_id}` 只读取文章详情、素材列表和 run 基本状态，不再打开完整 SSE；工作台用最终版本中的质量报告生成 `agent.completed`、`editorial.*` 和 `run.completed` 摘要事件。
+  - 新增回归测试覆盖直接文章编辑路由和完成态 run 路由，断言不会创建 `EventSource`，且摘要事件仍能让 Agent 面板展示完成态。
+  - 浏览器专项验证构造 13 张图、模拟大事件量风险的完成态文章，确认进入编辑页后 `/events` 请求数为 0，点击“同步”响应耗时约 105ms，console error 和 4xx/5xx API 响应为空；截图和摘要保存在 `output/playwright/article-editor-freeze-fix/`。
 - 浏览器路由验收
   - 结果：通过。
   - 覆盖：真实浏览器打开登录页、普通用户登录/注册、创建文章创作任务、工作台读取真实 run、SSE 显示 `run.created`、账户资料保存、管理员注册、管理员后台用户列表、禁用普通用户、配额补偿、控制台 error 检查。

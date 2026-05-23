@@ -17,6 +17,7 @@ from app.schemas.articles import (
     ArticleStatusResponse,
     ArticleUpdateRequest,
     ArticleVersionCreatedResponse,
+    ArticleVersionCreateRequest,
     ArticleVersionRead,
 )
 from app.services.article_assistant import ArticleAssistantService
@@ -71,6 +72,19 @@ async def list_article_versions(
     service: ArticleService = Depends(get_article_service),
 ) -> list[ArticleVersionRead]:
     return await service.list_versions(article_id)
+
+
+@router.post(
+    "/{article_id}/versions",
+    response_model=ArticleVersionCreatedResponse,
+    dependencies=[Depends(require_csrf)],
+)
+async def create_article_version(
+    article_id: str,
+    payload: ArticleVersionCreateRequest,
+    service: ArticleService = Depends(get_article_service),
+) -> ArticleVersionCreatedResponse:
+    return await service.create_version(article_id, payload)
 
 
 @router.get("/{article_id}/assets", response_model=list[ArticleAssetRead])

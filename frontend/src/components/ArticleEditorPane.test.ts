@@ -1,7 +1,6 @@
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises } from '@vue/test-utils'
 
 import ArticleEditorPane from './ArticleEditorPane.vue'
 import { applyArticleAssistantAction, createArticleAssistantAction } from '../api/articles'
@@ -25,6 +24,23 @@ describe('ArticleEditorPane', () => {
     auth.entitlements = entitlements
     return pinia
   }
+
+  it('starts with a blank editor instead of preset article copy when no markdown is provided', async () => {
+    const pinia = preparePinia()
+    const wrapper = mount(ArticleEditorPane, {
+      props: {
+        markdown: '',
+      },
+      global: { plugins: [pinia] },
+    })
+    await flushPromises()
+
+    expect(wrapper.find('.rendered-article').exists()).toBe(false)
+    expect(wrapper.html()).not.toContain('AI 如何重塑个人知识管理')
+    expect(wrapper.html()).not.toContain('当收藏夹越来越像仓库')
+    expect(wrapper.html()).not.toContain('首版编辑器以 Tiptap JSON')
+    expect(wrapper.html()).not.toContain('从信息收集到任务闭环')
+  })
 
   it('renders markdown images inline after the related paragraph', () => {
     const pinia = preparePinia()

@@ -7,6 +7,7 @@ import re
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from urllib.parse import unquote, urlparse
 
 import httpx
@@ -16,9 +17,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import CurrentUser
 from app.core.config import Settings
 from app.core.errors import AppError
+from app.core.identifiers import new_prefixed_id
 from app.models.articles import Article, ArticleRun, ArticleVersion
 from app.models.assets import Asset
-from app.models.enums import ArticleStatus, ArticleVersionStatus
+from app.models.enums import ArticleStatus, ArticleVersionStatus, RunStatus
 from app.schemas.articles import (
     ArticleAssetRead,
     ArticleDetail,
@@ -26,6 +28,8 @@ from app.schemas.articles import (
     ArticleListResponse,
     ArticleStatusResponse,
     ArticleUpdateRequest,
+    ArticleVersionCreatedResponse,
+    ArticleVersionCreateRequest,
     ArticleVersionRead,
 )
 from app.services.images.storage import resolve_generated_assets_dir
@@ -47,6 +51,12 @@ UNSAFE_ZIP_NAME_PATTERN = re.compile(r'[\\/:*?"<>|\x00-\x1f]+')
 class ArticleAssetPackage:
     content: bytes
     filename: str
+
+
+@dataclass(frozen=True)
+class LatestRunSummary:
+    id: str
+    status: RunStatus
 
 
 class ArticleService:
@@ -92,19 +102,29 @@ class ArticleService:
             .limit(page_size)
         )
         articles = list(result.scalars())
-        items = [
-            ArticleListItem(
-                id=article.id,
-                title=article.title,
-                topic=article.topic,
-                status=ArticleStatus(article.status),
-                current_version_id=article.current_version_id,
-                latest_run_id=await self._latest_run_id(article.id),
-                asset_count=await self._asset_count(article.id),
-                updated_at=article.updated_at,
+        items: list[ArticleListItem] = []
+        for article in articles:
+            latest_run = await self._latest_run_summary(article.id)
+            display = article_display_state(
+                article_status=ArticleStatus(article.status),
+                latest_run_status=latest_run.status if latest_run else None,
             )
-            for article in articles
-        ]
+            items.append(
+                ArticleListItem(
+                    id=article.id,
+                    title=article.title,
+                    topic=article.topic,
+                    status=ArticleStatus(article.status),
+                    current_version_id=article.current_version_id,
+                    latest_run_id=latest_run.id if latest_run else None,
+                    latest_run_status=latest_run.status if latest_run else None,
+                    display_status=display["display_status"],
+                    progress_percent=display["progress_percent"],
+                    action_kind=display["action_kind"],
+                    asset_count=await self._asset_count(article.id),
+                    updated_at=article.updated_at,
+                )
+            )
         return ArticleListResponse(items=items, total=total, page=page, page_size=page_size)
 
     async def get_detail(self, article_id: str) -> ArticleDetail:
@@ -124,6 +144,7 @@ class ArticleService:
                 )
             ).scalar_one()
         )
+        latest_run = await self._latest_run_summary(article.id)
         return ArticleDetail(
             id=article.id,
             title=article.title,
@@ -131,7 +152,8 @@ class ArticleService:
             status=ArticleStatus(article.status),
             current_version_id=article.current_version_id,
             current_version=current_version,
-            latest_run_id=await self._latest_run_id(article.id),
+            latest_run_id=latest_run.id if latest_run else None,
+            latest_run_status=latest_run.status if latest_run else None,
             asset_count=asset_count,
             created_at=article.created_at,
             updated_at=article.updated_at,
@@ -145,6 +167,60 @@ class ArticleService:
             .order_by(ArticleVersion.version_no.desc())
         )
         return [serialize_version(version) for version in result.scalars()]
+
+    async def create_version(
+        self,
+        article_id: str,
+        payload: ArticleVersionCreateRequest,
+    ) -> ArticleVersionCreatedResponse:
+        article = await self._get_owned_article(article_id)
+        if article.current_version_id != payload.base_version_id:
+            raise AppError(
+                status_code=409,
+                code="version_conflict",
+                detail="当前文章已存在更新版本，请刷新后再保存。",
+                extra={"current_version_id": article.current_version_id},
+            )
+
+        base_version = await self.session.get(ArticleVersion, payload.base_version_id)
+        if base_version is None or base_version.article_id != article.id:
+            raise AppError(
+                status_code=404,
+                code="article_version_not_found",
+                detail="文章版本不存在或无权访问。",
+            )
+
+        version_no = await self._next_version_no(article.id)
+        title = payload.title or article.title
+        version = ArticleVersion(
+            id=new_prefixed_id("version"),
+            article_id=article.id,
+            version_no=version_no,
+            title=title,
+            outline_json=base_version.outline_json,
+            content_json=payload.content_json
+            or {
+                "type": "markdown",
+                "markdown": payload.content_markdown,
+                "save_reason": payload.save_reason,
+            },
+            content_markdown=payload.content_markdown,
+            status=ArticleVersionStatus.completed.value,
+            created_by=self.current_user.id,
+        )
+        self.session.add(version)
+        await self.session.flush()
+        if payload.title is not None:
+            article.title = payload.title
+        article.current_version_id = version.id
+        article.status = ArticleStatus.completed.value
+        await self.session.commit()
+        return ArticleVersionCreatedResponse(
+            article_id=article.id,
+            version_id=version.id,
+            version_no=version.version_no,
+            status=ArticleVersionStatus(version.status),
+        )
 
     async def list_assets(self, article_id: str) -> list[ArticleAssetRead]:
         article = await self._get_owned_article(article_id)
@@ -223,14 +299,17 @@ class ArticleService:
             )
         return article
 
-    async def _latest_run_id(self, article_id: str) -> str | None:
+    async def _latest_run_summary(self, article_id: str) -> LatestRunSummary | None:
         result = await self.session.execute(
-            select(ArticleRun.id)
+            select(ArticleRun.id, ArticleRun.status)
             .where(ArticleRun.article_id == article_id, ArticleRun.user_id == self.current_user.id)
             .order_by(ArticleRun.created_at.desc())
             .limit(1)
         )
-        return result.scalar_one_or_none()
+        row = result.one_or_none()
+        if row is None:
+            return None
+        return LatestRunSummary(id=row.id, status=RunStatus(row.status))
 
     async def _asset_count(self, article_id: str) -> int:
         return int(
@@ -243,6 +322,14 @@ class ArticleService:
                 )
             ).scalar_one()
         )
+
+    async def _next_version_no(self, article_id: str) -> int:
+        result = await self.session.execute(
+            select(func.max(ArticleVersion.version_no)).where(
+                ArticleVersion.article_id == article_id
+            )
+        )
+        return int(result.scalar_one_or_none() or 0) + 1
 
     async def _load_asset_content(self, asset: Asset) -> tuple[bytes, str | None]:
         storage_url = asset.storage_url
@@ -334,6 +421,90 @@ def serialize_version(version: ArticleVersion) -> ArticleVersionRead:
         created_by=version.created_by,
         created_at=version.created_at,
     )
+
+
+def article_display_state(
+    *,
+    article_status: ArticleStatus,
+    latest_run_status: RunStatus | None,
+) -> dict[str, Any]:
+    if article_status == ArticleStatus.archived:
+        return {
+            "display_status": "已删除",
+            "progress_percent": None,
+            "action_kind": "view_cancelled",
+        }
+    if latest_run_status == RunStatus.waiting_title:
+        return {
+            "display_status": "待选标题",
+            "progress_percent": 10,
+            "action_kind": "continue_title",
+        }
+    if latest_run_status == RunStatus.waiting_outline:
+        return {
+            "display_status": "待定大纲",
+            "progress_percent": 25,
+            "action_kind": "continue_outline",
+        }
+    if latest_run_status == RunStatus.created:
+        return {
+            "display_status": "待开始",
+            "progress_percent": 5,
+            "action_kind": "view_progress",
+        }
+    if latest_run_status == RunStatus.running:
+        return {
+            "display_status": "正在准备",
+            "progress_percent": 35,
+            "action_kind": "view_progress",
+        }
+    if latest_run_status == RunStatus.generating_body:
+        return {
+            "display_status": "正文生成中",
+            "progress_percent": 55,
+            "action_kind": "view_progress",
+        }
+    if latest_run_status == RunStatus.waiting_asset_plan:
+        return {
+            "display_status": "待审配图",
+            "progress_percent": 70,
+            "action_kind": "view_progress",
+        }
+    if latest_run_status == RunStatus.generating_assets:
+        return {
+            "display_status": "配图生成中",
+            "progress_percent": 80,
+            "action_kind": "view_progress",
+        }
+    if latest_run_status == RunStatus.failed:
+        return {
+            "display_status": "生成失败",
+            "progress_percent": None,
+            "action_kind": "view_failed",
+        }
+    if latest_run_status == RunStatus.cancelled:
+        return {
+            "display_status": "已取消",
+            "progress_percent": None,
+            "action_kind": "view_cancelled",
+        }
+    if article_status == ArticleStatus.completed or latest_run_status == RunStatus.completed:
+        return {
+            "display_status": "已完成",
+            "progress_percent": 100,
+            "action_kind": "edit",
+        }
+    if article_status == ArticleStatus.generating:
+        return {
+            "display_status": "正在创作",
+            "progress_percent": 35,
+            "action_kind": "view_progress",
+        }
+    return {
+        "display_status": "草稿",
+        "progress_percent": None,
+        "action_kind": "edit",
+    }
 
 
 def serialize_asset(asset: Asset) -> ArticleAssetRead:

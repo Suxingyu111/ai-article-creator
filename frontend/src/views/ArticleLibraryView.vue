@@ -42,6 +42,45 @@ function formatTime(value: string) {
   return new Date(value).toLocaleString('zh-CN', { hour12: false })
 }
 
+function articleActionLabel(article: ArticleListItem) {
+  switch (article.action_kind) {
+    case 'continue_title':
+    case 'continue_outline':
+      return '继续选择'
+    case 'view_progress':
+      return '进度'
+    case 'view_failed':
+      return '查看问题'
+    case 'view_cancelled':
+      return '查看'
+    case 'edit':
+      return '编辑'
+    default:
+      return article.status === 'generating' ? '进度' : '编辑'
+  }
+}
+
+function articleActionTarget(article: ArticleListItem) {
+  if (article.action_kind === 'edit') {
+    if (article.latest_run_id) {
+      return `/workspace/runs/${article.latest_run_id}`
+    }
+    return `/workspace/articles/${article.id}`
+  }
+  if (
+    article.latest_run_id &&
+    ['continue_title', 'continue_outline', 'view_progress', 'view_failed', 'view_cancelled'].includes(
+      article.action_kind ?? '',
+    )
+  ) {
+    return `/workspace/runs/${article.latest_run_id}`
+  }
+  if (article.status === 'generating' && article.latest_run_id) {
+    return `/workspace/runs/${article.latest_run_id}`
+  }
+  return `/workspace/articles/${article.id}`
+}
+
 async function deleteArticle(article: ArticleListItem) {
   const confirmed = window.confirm('确定删除这篇文章吗？删除后文章会进入已归档状态。')
   if (!confirmed) return
@@ -114,6 +153,9 @@ async function deleteArticle(article: ArticleListItem) {
       <el-table-column label="状态" width="92">
         <template #default="{ row }">
           <StatusPill :status="row.status" />
+          <small v-if="row.display_status" class="article-display-status">
+            {{ row.display_status }}
+          </small>
         </template>
       </el-table-column>
       <el-table-column prop="asset_count" label="素材" width="80" />
@@ -124,9 +166,11 @@ async function deleteArticle(article: ArticleListItem) {
       </el-table-column>
       <el-table-column label="操作" width="160" align="right">
         <template #default="{ row }">
-          <RouterLink :to="row.status === 'generating' && row.latest_run_id ? `/workspace/${row.latest_run_id}` : `/editor/${row.id}`">
+          <RouterLink
+            :to="articleActionTarget(row)"
+          >
             <el-button size="small" :icon="EditPen">
-              {{ row.status === 'generating' ? '进度' : '编辑' }}
+              {{ articleActionLabel(row) }}
             </el-button>
           </RouterLink>
           <el-button

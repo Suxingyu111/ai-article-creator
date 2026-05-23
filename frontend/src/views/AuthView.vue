@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Lock, Plus, User } from '@element-plus/icons-vue'
 
 import AppShell from '../layouts/AppShell.vue'
 import { useAuthStore } from '../stores/auth'
 
-const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const mode = ref<'login' | 'register'>('login')
@@ -27,7 +26,7 @@ async function submitLogin() {
   try {
     await auth.login(loginForm)
     ElMessage.success('登录成功。')
-    await router.push((route.query.redirect as string) || '/articles')
+    await router.push('/')
   } catch {
     ElMessage.error(auth.error ?? '登录失败。')
   }
@@ -37,7 +36,7 @@ async function submitRegister() {
   try {
     await auth.register(registerForm)
     ElMessage.success('注册成功。')
-    await router.push('/articles')
+    await router.push('/')
   } catch {
     ElMessage.error(auth.error ?? '注册失败。')
   }

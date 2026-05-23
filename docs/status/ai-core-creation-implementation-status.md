@@ -1,6 +1,6 @@
 # AI 核心创作流程实现状态
 
-更新时间：2026-05-22
+更新时间：2026-05-23
 
 ## 已完成范围
 
@@ -15,9 +15,9 @@
   - 正文创作 Agent。
   - 配图分析 Agent。
   - 配图生成 Agent。
-- 实现默认自动创作闭环与可选 Human-in-the-loop 创作状态机：
-  - `hitl_mode=auto` 为默认值，创建任务后 worker 会自动选择标题、自动确认大纲，并串行完成正文、配图和文章版本落库。
-  - `hitl_mode=required` 会保留人工确认流程，标题阶段进入 `waiting_title`，大纲阶段进入 `waiting_outline`。
+- 实现默认 Human-in-the-loop 创作状态机与可选自动创作闭环：
+  - `hitl_mode=required` 为当前默认值，创建任务后先进入标题候选生成，标题阶段停在 `waiting_title`，大纲阶段停在 `waiting_outline`。
+  - `hitl_mode=auto` 保留给显式自动闭环调用方，worker 会自动选择标题、自动确认大纲，并串行完成正文、配图和文章版本落库。
   - 用户确认标题或大纲后重新入队，继续执行后续 Agent。
 - 实现正文流式事件：
   - `body.section.started`
@@ -52,6 +52,8 @@
   - `PATCH /api/articles/{article_id}`
   - `POST /api/articles/{article_id}/archive`
   - `GET /api/articles` 默认排除 `archived` 文章，可通过 `status=archived` 查询已归档文章。
+  - `GET /api/articles` 列表项新增 `latest_run_status`、`display_status`、`progress_percent` 和 `action_kind`，用于文章库在多任务并行时按最新任务状态展示“继续选择”“进度”“编辑”或“查看问题”。
+  - `GET /api/articles/{article_id}` 新增 `latest_run_status`，用于文章编辑入口判断是否需要提示用户返回生成进度页。
 - 前端完成真实数据接入：
   - 文章库页面接入 `GET /api/articles`。
   - 文章库操作列新增“删除”按钮，调用 `POST /api/articles/{article_id}/archive` 进行安全软删除，并在成功后刷新默认列表。
@@ -107,6 +109,7 @@
 - 写接口继续要求 CSRF。
 - 文章删除采用归档语义：不物理删除文章版本、素材或任务事件；默认文章库列表不返回已归档文章。
 - 创建任务仍会扣减 `article_generation` 配额。
+- `POST /api/articles/runs` 会按当前用户会员快照校验 `visual_preference`，免费用户不能通过手写请求提交 `unsplash`、`pixabay`、`nano_banana`、`openai_image`、表情包模板等未授权 provider；越权时返回 `403 feature_forbidden` 并指出具体 `provider`。
 - 配图生成当前实现为可验证的本地占位链路，后续可替换为 Pexels、对象存储或 AI 生图 provider。
 - 未配置 `DEEPSEEK_API_KEY` 时不会调用外部大模型，便于本地开发；配置后 `AIClient` 会使用 OpenAI SDK 调用 DeepSeek OpenAI 兼容接口。
 - 默认 `ARTICLE_GENERATION_DISPATCH_MODE=disabled`，避免测试环境误连 Redis；本地联调推荐设置为 `local`，部署时可设置为 `arq` 并启动独立 worker。
@@ -409,6 +412,35 @@
   - 根据创作工作台 UI 标注反馈，前端创建态已移除“确认模式”选择项，用户不再手动切换 `auto` 或 `required`。
   - 前端创建任务时默认显式提交 `hitl_mode=required`，新任务进入标题和大纲确认流程；后端 API schema 的默认值仍保持 `auto`，用于兼容其他未显式传入 `hitl_mode` 的调用方。
   - 已通过 `npm run test:unit -- WorkspaceView.test.ts`、`npm run build` 和 Playwright 浏览器验收确认前端表单不再显示确认模式控件，验收截图为 `output/playwright/remove-hitl-mode/workspace-no-hitl-mode.png`。
+- 2026-05-23 创作工作台与编辑器一体化首批实现：
+  - 根据 `docs/design/article-creation-workspace-editor-convergence-design.md` 完成首批实现，创作页现在同时承担创建、生成、完成态编辑职责。
+  - 该批次曾短暂让前端创建任务默认提交 `hitl_mode=auto`；后续创作入口生命周期修正已改回默认 `hitl_mode=required`，由用户在工作台内确认标题和大纲后再进入正文生成。
+  - `WorkspaceView` 在 run 已完成或收到完成状态后，会加载文章详情和素材列表，以 `Article.current_version.content_markdown/content_json` 作为完成态内容来源，不再把 `streamingMarkdown` 当最终稿。
+  - 完成态迁移编辑页的复制富文本、导出 Markdown 和素材包下载入口，并把 `ArticleEditorPane` 绑定到当前 `article_id` 与 `current_version_id`，继续支持 AI 编辑建议应用后刷新版本。
+  - 新增 `/workspace/runs/:runId`、`/workspace/articles/:articleId`，旧 `/workspace/:runId` 和 `/editor/:articleId` 保留 redirect 兼容；文章库编辑入口优先回到 `/workspace/runs/{latest_run_id}` 的创作完成态页面。
+  - 完成态和直接文章编辑路由不再订阅对应 `latest_run_id` 的完整历史 SSE 事件流；页面会基于最终 `ArticleVersion.content_json.editorial_quality`、`editorial_style` 和素材列表生成轻量摘要事件，恢复智能体过程和质量面板的完成态，同时避免大事件量任务卡死浏览器。
+  - 新增 `POST /api/articles/{article_id}/versions`，用于完成态手动保存新文章版本。接口校验文章所有权和 `base_version_id`，过期版本返回 `409 version_conflict` 并携带 `current_version_id`。
+  - API 文档已同步新增版本保存接口说明，前端状态文档已同步记录路由和完成态编辑行为。
+  - 浏览器验收使用隔离 SQLite 后端、`DEEPSEEK_API_KEY=`、`OPENAI_API_KEY=`、`ARTICLE_GENERATION_DISPATCH_MODE=local`、`ASSET_PROVIDER_MOCK_MODE=true`、`MAX_ASSET_SLOTS_PER_ARTICLE=3` 和 Vite 前端完成注册、新建任务、自动生成完整图文文章、创作页完成态编辑、文章库编辑入口、旧 `/editor/{article_id}` 跳转兼容、Markdown 导出和素材包下载。
+  - 验收任务 `run_192c19b89975419494e7a64ed8c9b6b6` 已完成，文章 `article_6f73cb14cf7442acb27d5be708a89733` 最终版本 `version_199382ddcdcb49cfa5e02648bd0a8314` 包含 3 张已落库素材；浏览器检测正文 3 张图片全部完成加载，`naturalWidth/naturalHeight` 均为 `1200/675`。
+  - 验收确认完成态不再出现“标题确认”“大纲编辑”和“进入编辑器”，浏览器 console error 为空，4xx/5xx API 响应为空；导航和外部图标请求造成的 `net::ERR_ABORTED` 属于页面切换取消，不影响最终结果。
+  - 已执行完整验证：`npm run test:unit`、`npm run build`、`backend/.venv/bin/python -m pytest tests/test_articles_api.py tests/test_article_runs.py -q`、`backend/.venv/bin/ruff check app tests` 和 Playwright 浏览器验收；截图和摘要保存在 `output/playwright/workspace-editor-convergence/`。
+- 2026-05-23 创作入口生命周期修正：
+  - 根据 `docs/design/article-creation-entry-lifecycle-design.md` 落地新入口语义：登录后首页输入选题只跳转 `/workspace?topic=...` 并预填表单，不创建 `article_run`，也不订阅 SSE。
+  - 工作台创建态默认提交 `hitl_mode=required`，创建 `article` 时先保持 `draft`；用户确认大纲并进入正文生成后，后端将文章状态切换为 `generating`。
+  - `/workspace` 导航入口会重置前端当前任务缓存和事件流，显示初始创建页；`/workspace/runs/{run_id}` 刷新后继续展示当前任务，`/workspace/articles/{article_id}` 刷新后继续展示当前文章。
+  - 文章库点击已完成文章“编辑”优先进入 `/workspace/runs/{latest_run_id}`，回到创作完成后生成的页面；直接访问 `/workspace/articles/{article_id}` 时只读取文章详情和素材列表，不自动加载最新 run 或打开 `events?follow=true`。
+  - 文章列表状态由后端统一派生，`waiting_title` / `waiting_outline` 显示“继续选择”，生成中显示“进度”，完成显示“编辑”，失败显示“查看问题”，支持用户同时查看多个正在创作的文章。
+  - 已补充前端单元测试覆盖创建态重置、文章编辑路由不创建 EventSource、文章库动作标签和跳转目标；已补充后端回归测试覆盖文章列表按最新 run 派生动作状态。
+- 2026-05-23 配图偏好会员权限回归：
+  - 后端新增回归测试覆盖免费用户创建任务时提交 `unsplash` 会被 `MembershipPolicyService.ensure_visual_preferences_allowed` 拦截，返回 `403 feature_forbidden`。
+  - 前端创建态按会员 `allowed_providers` 默认全选可用来源，免费用户禁用 VIP-only 来源并在提交前过滤请求体，避免前端残留状态越权。
+  - 已执行 `backend/.venv/bin/python -m pytest backend/tests/test_article_runs.py -q` 和 `npm run test:unit -- HomeView.test.ts WorkspaceView.test.ts`，结果均通过。
+- 2026-05-23 文章编辑页卡死修复：
+  - 根因：完成态编辑页回放完整 `events?follow=true` 历史流，真实任务可能包含数千条事件；前端每条事件都会触发响应式数组更新、排序和质量/时间线面板扫描，导致主线程被持续占用。
+  - 修复：完成态 run 路由和 `/workspace/articles/{article_id}` 改为轻量摘要模式，不创建 `EventSource`；摘要事件来自 `ArticleVersion.content_json.editorial_quality`、`editorial_style`、文章素材和 run 基本状态。
+  - 已新增 `WorkspaceView` 回归测试，覆盖完成态 run 路由和直接文章编辑路由都不会创建 `EventSource`，同时 Agent 面板仍显示 `agent.completed` 摘要事件。
+  - 浏览器专项验证使用 mocked API 构造 13 张图的完成态文章，确认 `/events` 请求数为 0，点击“同步”响应耗时约 105ms，console error 和 4xx/5xx API 响应为空；截图和摘要保存在 `output/playwright/article-editor-freeze-fix/`。
 
 ## 已知限制
 

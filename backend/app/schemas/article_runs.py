@@ -32,7 +32,7 @@ class ArticleRunCreate(BaseModel):
     target_platform: str = Field(default="wechat_longform", max_length=64)
     expected_length: int = Field(default=3000, ge=500, le=10000)
     visual_preference: list[VisualStrategy] = Field(default_factory=list, max_length=16)
-    hitl_mode: HitlMode = "auto"
+    hitl_mode: HitlMode = "required"
     asset_plan_review: bool = False
 
     model_config = ConfigDict(extra="forbid")

@@ -28,13 +28,6 @@ function startCreation() {
           <p>
             把角度判断、结构组织、正文成稿和配图素材串成一条编辑流水线；从灵感到交付，只保留你真正需要确认的节点。
           </p>
-          <div class="home-process-mark" aria-label="选题到成稿流程图">
-            <span>选题</span>
-            <span>标题</span>
-            <span>大纲</span>
-            <span>正文</span>
-            <span>配图</span>
-          </div>
         </div>
 
         <div class="home-composer-row">

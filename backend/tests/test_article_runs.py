@@ -132,6 +132,25 @@ async def test_create_article_run_accepts_selected_article_style(client):
 
 
 @pytest.mark.asyncio
+async def test_create_article_run_rejects_vip_only_visual_provider_for_free_user(client):
+    csrf_token = await register_and_get_csrf(client)
+    payload = {
+        **create_run_payload(),
+        "visual_preference": ["pexels", "unsplash", "svg"],
+    }
+
+    response = await client.post(
+        "/api/articles/runs",
+        json=payload,
+        headers={"X-CSRF-Token": csrf_token},
+    )
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "feature_forbidden"
+    assert response.json()["provider"] == "unsplash"
+
+
+@pytest.mark.asyncio
 async def test_create_article_run_rejects_unknown_article_style(client):
     csrf_token = await register_and_get_csrf(client)
     payload = {

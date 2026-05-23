@@ -11,7 +11,10 @@ describe('application routes', () => {
         '/',
         '/login',
         '/articles',
-        '/workspace/:runId?',
+        '/workspace',
+        '/workspace/runs/:runId',
+        '/workspace/articles/:articleId',
+        '/workspace/:runId',
         '/editor/:articleId?',
         '/billing',
         '/billing/orders',
@@ -35,7 +38,9 @@ describe('application routes', () => {
 
     expect(byPath.get('/')?.meta?.requiresAuth).toBe(true)
     expect(byPath.get('/articles')?.meta?.requiresAuth).toBe(true)
-    expect(byPath.get('/workspace/:runId?')?.meta?.requiresAuth).toBe(true)
+    expect(byPath.get('/workspace')?.meta?.requiresAuth).toBe(true)
+    expect(byPath.get('/workspace/runs/:runId')?.meta?.requiresAuth).toBe(true)
+    expect(byPath.get('/workspace/articles/:articleId')?.meta?.requiresAuth).toBe(true)
     expect(byPath.get('/billing/orders')?.meta?.requiresAuth).toBe(true)
     expect(byPath.get('/settings')?.meta?.requiresAuth).toBe(true)
     expect(byPath.get('/admin')?.meta).toMatchObject({

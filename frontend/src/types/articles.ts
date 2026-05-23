@@ -1,5 +1,12 @@
 export type ArticleStatus = 'draft' | 'generating' | 'completed' | 'archived'
 export type ArticleVersionStatus = 'draft' | 'completed' | 'exporting'
+export type ArticleListActionKind =
+  | 'continue_title'
+  | 'continue_outline'
+  | 'view_progress'
+  | 'edit'
+  | 'view_failed'
+  | 'view_cancelled'
 
 export interface ArticleListItem {
   id: string
@@ -8,6 +15,10 @@ export interface ArticleListItem {
   status: ArticleStatus
   current_version_id: string | null
   latest_run_id: string | null
+  latest_run_status?: string | null
+  display_status?: string
+  progress_percent?: number | null
+  action_kind?: ArticleListActionKind
   asset_count: number
   updated_at: string
 }
@@ -45,6 +56,7 @@ export interface ArticleDetail {
   current_version_id: string | null
   current_version: ArticleVersion | null
   latest_run_id: string | null
+  latest_run_status?: string | null
   asset_count: number
   created_at: string
   updated_at: string
@@ -123,6 +135,14 @@ export interface ArticleAssistantApplyRequest {
   base_version_id?: string | null
   content_markdown: string
   content_json?: Record<string, unknown> | null
+}
+
+export interface ArticleVersionCreateRequest {
+  base_version_id: string
+  title?: string | null
+  content_markdown: string
+  content_json?: Record<string, unknown> | null
+  save_reason: 'manual_edit' | 'ai_assistant' | 'asset_revision' | 'autosave'
 }
 
 export interface ArticleVersionCreatedResponse {

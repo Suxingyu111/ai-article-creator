@@ -516,56 +516,6 @@ a {
   line-height: 1.9;
 }
 
-.home-process-mark {
-  position: relative;
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 8px;
-  width: min(620px, 100%);
-  margin-top: 6px;
-  padding: 10px;
-  border: 1px solid rgba(227, 224, 218, 0.95);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.82);
-  box-shadow: 0 18px 44px rgba(20, 20, 23, 0.08);
-}
-
-.home-process-mark::before {
-  position: absolute;
-  top: 50%;
-  right: 34px;
-  left: 34px;
-  height: 1px;
-  content: '';
-  background: linear-gradient(90deg, transparent, rgba(14, 111, 104, 0.36), transparent);
-}
-
-.home-process-mark span {
-  position: relative;
-  display: grid;
-  place-items: center;
-  min-height: 34px;
-  border: 1px solid rgba(227, 224, 218, 0.82);
-  border-radius: 999px;
-  background: #fffdf8;
-  color: #333743;
-  font-size: 13px;
-  font-weight: 800;
-}
-
-.home-process-mark span::before {
-  width: 6px;
-  height: 6px;
-  margin-bottom: 3px;
-  content: '';
-  border-radius: 50%;
-  background: var(--color-teal);
-}
-
-.home-process-mark span:nth-child(3)::before {
-  background: var(--color-accent);
-}
-
 .home-composer {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -802,6 +752,43 @@ a {
   white-space: nowrap;
 }
 
+.visual-preference-toolbar {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  margin-bottom: 8px;
+}
+
+.visual-preference-toolbar small {
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.visual-provider-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+}
+
+.visual-provider-option {
+  margin: 0 !important;
+}
+
+.visual-provider-option.is-disabled-provider {
+  opacity: 0.48;
+  filter: grayscale(0.65);
+  cursor: not-allowed;
+}
+
+.visual-provider-option.is-disabled-provider .el-checkbox-button__inner {
+  border-style: dashed;
+  background: #f7f7f5;
+  color: #82838b;
+}
+
 .field-hint {
   display: block;
   margin-top: 8px;
@@ -928,6 +915,93 @@ a {
 .decision-panel {
   display: grid;
   gap: 12px;
+}
+
+.workflow-step-panel {
+  position: relative;
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease,
+    background 0.2s ease;
+}
+
+.workflow-step-panel.is-current-step {
+  border-color: rgba(5, 128, 119, 0.45);
+  background:
+    linear-gradient(180deg, rgba(240, 253, 250, 0.92), rgba(255, 255, 255, 0.98)),
+    var(--color-panel);
+  box-shadow:
+    0 0 0 1px rgba(5, 128, 119, 0.18) inset,
+    0 16px 36px rgba(5, 128, 119, 0.1);
+}
+
+.workflow-step-panel.is-completed-step:not(.is-current-step) {
+  border-color: rgba(5, 128, 119, 0.2);
+}
+
+.step-heading-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+.step-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--color-muted);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.step-status-badge.is-active {
+  color: var(--color-teal);
+}
+
+.step-status-dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: 0.45;
+}
+
+.step-status-badge.is-active .step-status-dot {
+  opacity: 1;
+  animation: workflow-step-pulse 1.2s ease-in-out infinite;
+}
+
+.step-running-hint {
+  display: inline-flex;
+  width: fit-content;
+  max-width: 100%;
+  margin: -2px 0 2px;
+  padding: 6px 10px;
+  border: 1px solid rgba(5, 128, 119, 0.18);
+  border-radius: 8px;
+  color: var(--color-teal);
+  background: rgba(240, 253, 250, 0.9);
+  font-size: 13px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+@keyframes workflow-step-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(5, 128, 119, 0.28);
+    transform: scale(1);
+  }
+
+  50% {
+    box-shadow: 0 0 0 5px rgba(5, 128, 119, 0);
+    transform: scale(1.18);
+  }
 }
 
 .title-options {
@@ -1763,20 +1837,6 @@ a {
 
   .home-copy h2 {
     font-size: 42px;
-  }
-
-  .home-process-mark {
-    grid-template-columns: 1fr;
-    border-radius: 8px;
-  }
-
-  .home-process-mark::before {
-    top: 26px;
-    bottom: 26px;
-    left: 26px;
-    width: 1px;
-    height: auto;
-    background: linear-gradient(180deg, transparent, rgba(14, 111, 104, 0.36), transparent);
   }
 
   .home-composer {

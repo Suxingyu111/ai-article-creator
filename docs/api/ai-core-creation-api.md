@@ -1,8 +1,8 @@
 # AI 核心创作流程接口文档
 
-更新时间：2026-05-22
+更新时间：2026-05-23
 
-本文档记录 AI 核心创作流程本批次新增和变更的接口行为，覆盖创作任务异步执行、默认自动创作闭环、可选 Human-in-the-loop 标题/大纲/配图方案确认、SSE 实时事件、文章管理、文章版本读取、AI 编辑助手和素材调整。用户认证、CSRF、会员权益和基础错误结构沿用 `docs/api/user-module-api.md` 与 `docs/api/backend-initial-api.md`。
+本文档记录 AI 核心创作流程本批次新增和变更的接口行为，覆盖创作任务异步执行、默认 Human-in-the-loop 标题/大纲确认、可选自动创作闭环、SSE 实时事件、文章管理、文章版本读取与保存、AI 编辑助手和素材调整。用户认证、CSRF、会员权益和基础错误结构沿用 `docs/api/user-module-api.md` 与 `docs/api/backend-initial-api.md`。
 
 ## 通用权限规则
 
@@ -17,19 +17,20 @@
 
 权限要求：需要登录，且需要 `X-CSRF-Token`。
 
-本接口在原有创建 `articles`、`article_runs`、扣减 `article_generation` 配额、写入 `run.created` 的基础上，新增异步生成任务派发能力。请求体支持 `hitl_mode` 与 `asset_plan_review`：
+本接口只应在创作工作台内由用户显式点击“生成标题和大纲”后调用。首页输入选题和文章库进入编辑页都不能调用本接口；首页只负责携带 `topic` 跳转 `/workspace` 并预填创作表单，文章库“编辑”优先进入 `/workspace/runs/{latest_run_id}` 的创作完成态页面。请求体支持 `hitl_mode` 与 `asset_plan_review`：
 
 - `article_style`：文章风格预设，默认 `default`。用户可以选择 `practical_guide`、`deep_analysis`、`story_insight`、`opinion_column`、`case_review` 或 `light_social`，系统会把风格解析为 `style_profile_snapshot`，并贯穿标题、大纲、正文、配图分析、质量门和最终版本 metadata。
-- `auto`：标题和大纲由系统自动选择/确认，worker 会串行执行标题、大纲、正文、配图分析、配图生成和文章版本落库。
-- `required`：标题和大纲都需要用户确认，worker 会分别停在 `waiting_title` 与 `waiting_outline`。
+- `hitl_mode=required`：默认行为。创建任务后先生成标题候选并停在 `waiting_title`；用户确认标题后生成大纲并停在 `waiting_outline`；用户确认大纲后才进入正文和素材生成。
+- `hitl_mode=auto`：兼容自动闭环调用方。标题和大纲由系统自动选择/确认，worker 会串行执行标题、大纲、正文、配图分析、配图生成和文章版本落库。
 - `asset_plan_review=false`：默认行为，配图计划生成后立即进入素材生成。
 - `asset_plan_review=true`：正文和配图计划生成后停在 `waiting_asset_plan`，前端可人工调整配图槽、provider、搜索词、提示词、caption 和插入位置，再调用 `resume-asset-plan` 继续生成素材。
+- `visual_preference`：必须位于当前会员快照 `allowed_providers` 范围内。免费用户默认只允许 `FREE_ALLOWED_IMAGE_PROVIDERS` 配置中的来源，VIP/admin 可使用 `VIP_ALLOWED_IMAGE_PROVIDERS` 或全部来源；如果请求体包含越权 provider，接口返回 `403 feature_forbidden`，响应会包含 `provider` 和 `required_entitlement`，前端不能只依赖禁用样式做权限控制。
 
 当 `ARTICLE_GENERATION_DISPATCH_MODE=local` 时：
 
 - 创建任务或用户确认后会写入 `run.queued` 事件。
 - FastAPI 在响应返回后用后台任务继续执行 `generate_article_run`。
-- 本地开发不需要单独启动 arq worker，也能完成默认自动闭环和 `required` 模式下的确认后续执行。
+- 本地开发不需要单独启动 arq worker，也能完成默认 `required` 确认流程和显式 `auto` 自动闭环。
 - 后台任务仍会使用新的数据库 session，不占用原请求事务。
 
 当 `ARTICLE_GENERATION_DISPATCH_MODE=arq` 时：
@@ -38,7 +39,7 @@
 - arq job id 为 `article-run:{run_id}:{status}:{random}`；每个 HITL 阶段都会使用新的 job id，避免 arq 将确认后的后续阶段误判为重复任务。
 - 系统写入 `run.queued` 事件。
 - 接口仍快速返回，不等待 AI 生成完成。
-- `hitl_mode=auto` 时 worker 默认一口气完成 5 个智能体流程；`hitl_mode=required` 时 worker 首次只执行标题生成 Agent，并在生成 `title.candidates.created` 后把任务状态置为 `waiting_title`。
+- `hitl_mode=required` 时 worker 首次只执行标题生成 Agent，并在生成 `title.candidates.created` 后把任务状态置为 `waiting_title`；`hitl_mode=auto` 时 worker 默认一口气完成 5 个智能体流程。
 
 当 `ARTICLE_GENERATION_DISPATCH_MODE=disabled` 时：
 
@@ -83,7 +84,7 @@ interface ArticleRunCreateRequest {
     "local_meme_template" | "imgflip" | "bing_meme" | "giphy" |
     "svg"
   >;
-  hitl_mode?: HitlMode;
+  hitl_mode?: HitlMode; // 默认 required
   asset_plan_review?: boolean;
 }
 ```
@@ -99,7 +100,7 @@ interface ArticleRunCreateRequest {
   "target_platform": "wechat_longform",
   "expected_length": 3000,
   "visual_preference": ["mermaid", "svg"],
-  "hitl_mode": "auto",
+  "hitl_mode": "required",
   "asset_plan_review": false
 }
 ```
@@ -142,9 +143,17 @@ editorial.style.resolved
 
 最终 `ArticleVersion.content_json.editorial_style` 会保存本次文章版本使用的风格摘要，便于编辑器展示、历史追踪和后续多风格版本对比。
 
+常见错误：
+
+- `401 unauthenticated`：未登录或 session 无效。
+- `403 csrf_invalid`：缺少或错误的 CSRF token。
+- `403 feature_forbidden`：`visual_preference` 中包含当前会员不可用的 provider，例如免费用户直接提交 `unsplash`。
+- `422 validation_error`：请求体字段类型、长度或枚举值不合法。
+- `429 membership_concurrent_run_limit`：当前同时进行的创作任务达到会员并发上限。
+
 ## Human-in-the-loop 确认接口
 
-以下两个接口只在创建任务时传入 `hitl_mode=required`，并且任务已经进入对应等待状态时使用。默认 `hitl_mode=auto` 的任务会自动确认标题和大纲，不需要前端调用确认接口。
+以下两个接口只在创建任务时传入 `hitl_mode=required`，并且任务已经进入对应等待状态时使用。当前前端工作台默认走 `required`，所以用户需要先确认标题和大纲，再开始正文与配图生成。显式 `hitl_mode=auto` 的任务会自动确认标题和大纲，不需要前端调用确认接口。
 
 ### `POST /api/articles/runs/{run_id}/resume-title`
 
@@ -737,6 +746,10 @@ export interface AgentExecutionLogResponse {
       "status": "completed",
       "current_version_id": "version_123",
       "latest_run_id": "run_123",
+      "latest_run_status": "completed",
+      "display_status": "已完成",
+      "progress_percent": 100,
+      "action_kind": "edit",
       "asset_count": 1,
       "updated_at": "2026-05-19T10:00:00Z"
     }
@@ -751,11 +764,35 @@ export interface AgentExecutionLogResponse {
 
 - 文章执行删除操作后会进入 `archived` 状态；默认文章库列表不会返回已归档文章。
 - 如需查看已删除/已归档文章，可显式传入 `status=archived`。
+- 列表状态由文章自身状态和最新创作任务状态共同派生：
+  - `waiting_title`：展示“待选标题”，操作为“继续选择”，进入 `/workspace/runs/{run_id}`。
+  - `waiting_outline`：展示“待定大纲”，操作为“继续选择”，进入 `/workspace/runs/{run_id}`。
+  - `generating_body`、`waiting_asset_plan`、`generating_assets`、`running`：展示生成中阶段，操作为“进度”，进入 `/workspace/runs/{run_id}`。
+  - `completed`：展示“已完成”，操作为“编辑”，优先进入 `/workspace/runs/{latest_run_id}`；缺少 `latest_run_id` 时兜底进入 `/workspace/articles/{article_id}`。
+  - `failed`：展示“生成失败”，操作为“查看问题”，进入 `/workspace/runs/{run_id}`。
 
 TypeScript 类型建议：
 
 ```ts
 type ArticleStatus = "draft" | "generating" | "completed" | "archived";
+type ArticleRunStatus =
+  | "created"
+  | "running"
+  | "waiting_title"
+  | "waiting_outline"
+  | "generating_body"
+  | "waiting_asset_plan"
+  | "generating_assets"
+  | "completed"
+  | "failed"
+  | "cancelled";
+type ArticleListActionKind =
+  | "continue_title"
+  | "continue_outline"
+  | "view_progress"
+  | "view_failed"
+  | "view_cancelled"
+  | "edit";
 
 interface ArticleListItem {
   id: string;
@@ -764,6 +801,10 @@ interface ArticleListItem {
   status: ArticleStatus;
   current_version_id: string | null;
   latest_run_id: string | null;
+  latest_run_status: ArticleRunStatus | null;
+  display_status: string;
+  progress_percent: number | null;
+  action_kind: ArticleListActionKind;
   asset_count: number;
   updated_at: string;
 }
@@ -801,6 +842,7 @@ interface ArticleListItem {
     "created_at": "2026-05-19T10:00:00Z"
   },
   "latest_run_id": "run_123",
+  "latest_run_status": "completed",
   "asset_count": 1,
   "created_at": "2026-05-19T10:00:00Z",
   "updated_at": "2026-05-19T10:00:00Z"
@@ -816,6 +858,80 @@ interface ArticleListItem {
 权限要求：需要登录，只能访问自己的文章。
 
 返回文章版本列表，按 `version_no` 降序排列。
+
+### `POST /api/articles/{article_id}/versions`
+
+权限要求：需要登录，且需要 `X-CSRF-Token`。只能为当前登录用户自己的文章保存新版本。
+
+用途：创作工作台完成态编辑器保存用户手动调整后的完整图文文章。该接口不重新执行 AI 生成流程，只基于当前文章版本创建一个新的 `ArticleVersion`，并更新 `Article.current_version_id`。
+
+请求体：
+
+```json
+{
+  "base_version_id": "version_123",
+  "title": "修改后的文章标题",
+  "content_markdown": "# 修改后的文章标题\n\n修改后的正文",
+  "content_json": {
+    "type": "document",
+    "markdown": "# 修改后的文章标题"
+  },
+  "save_reason": "manual_edit"
+}
+```
+
+字段规则：
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `base_version_id` | string | 是 | 用户开始编辑时基于的版本 id，长度 1 到 40。必须等于文章当前版本。 |
+| `title` | string/null | 否 | 新文章标题，长度 1 到 255。传入时会同步更新 `Article.title` 和新版本标题。 |
+| `content_markdown` | string | 是 | 保存后的 Markdown 正文，不能为空。 |
+| `content_json` | object/null | 否 | 编辑器结构化内容。为空时后端保存为 `{ "type": "markdown", "markdown": content_markdown }` 兼容结构。 |
+| `save_reason` | enum | 否 | 保存来源，当前前端手动保存使用 `manual_edit`；兼容值包括 `ai_assistant`、`asset_revision`、`autosave`。 |
+
+成功响应：
+
+```json
+{
+  "article_id": "article_123",
+  "version_id": "version_456",
+  "version_no": 2,
+  "status": "completed"
+}
+```
+
+错误响应：
+
+- `404 article_not_found`：文章不存在或当前用户无权访问。
+- `404 article_version_not_found`：`base_version_id` 对应版本不存在或不属于当前文章。
+- `409 version_conflict`：`base_version_id` 已不是文章当前版本。响应会包含 `current_version_id`，前端应刷新文章后再让用户确认是否继续编辑。
+- `422`：请求字段不合法，例如正文为空、标题为空字符串或 `save_reason` 不在允许范围内。
+
+TypeScript 类型建议：
+
+```ts
+interface ArticleVersionCreateRequest {
+  base_version_id: string
+  title?: string | null
+  content_markdown: string
+  content_json?: Record<string, unknown> | null
+  save_reason: 'manual_edit' | 'ai_assistant' | 'asset_revision' | 'autosave'
+}
+
+interface ArticleVersionCreatedResponse {
+  article_id: string
+  version_id: string
+  version_no: number
+  status: 'draft' | 'completed' | 'exporting'
+}
+```
+
+前端特殊行为：
+
+- 创作工作台完成态加载 `Article.current_version` 后，应把当前 `current_version_id` 作为 `base_version_id`。
+- 如果保存返回 `409 version_conflict`，不要覆盖页面内容；应提示用户刷新或基于最新版本重新保存。
+- 该接口只保存文章版本，不修改素材文件；图片替换、重生成或移除仍使用素材调整接口。
 
 ### `GET /api/articles/{article_id}/assets`
 

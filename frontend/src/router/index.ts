@@ -26,15 +26,36 @@ export const routes: RouteRecordRaw[] = [
     redirect: '/workspace',
   },
   {
-    path: '/workspace/:runId?',
+    path: '/workspace',
     name: 'workspace',
     component: () => import('../views/WorkspaceView.vue'),
     meta: { requiresAuth: true },
   },
   {
+    path: '/workspace/runs/:runId',
+    name: 'workspace-run',
+    component: () => import('../views/WorkspaceView.vue'),
+    meta: { requiresAuth: true },
+  },
+  {
+    path: '/workspace/articles/:articleId',
+    name: 'workspace-article',
+    component: () => import('../views/WorkspaceView.vue'),
+    meta: { requiresAuth: true },
+  },
+  {
+    path: '/workspace/:runId',
+    redirect: (to) => `/workspace/runs/${String(to.params.runId)}`,
+  },
+  {
     path: '/editor/:articleId?',
     name: 'editor',
-    component: () => import('../views/EditorView.vue'),
+    redirect: (to) => {
+      const articleId = to.params.articleId
+      return typeof articleId === 'string' && articleId
+        ? `/workspace/articles/${articleId}`
+        : '/articles'
+    },
     meta: { requiresAuth: true },
   },
   {
