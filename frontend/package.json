@@ -14,7 +14,7 @@
     "@iconify/vue": "^5.0.1",
     "@tiptap/extension-image": "^3.23.4",
     "@tiptap/extension-placeholder": "^3.23.4",
-    "@tiptap/starter-kit": "^3.23.4",
+    "@tiptap/starter-kit": "^3.23.6",
     "@tiptap/vue-3": "^3.23.4",
     "element-plus": "^2.14.0",
     "mermaid": "^11.15.0",
