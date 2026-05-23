@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -35,6 +36,7 @@ from app.services.images.strategy import ImageServiceStrategy
 from app.workflows.article_creation.runner import (
     _ensure_preferred_provider_coverage,
     _fallback_visual_slot,
+    _preferred_asset_providers,
 )
 
 
@@ -132,8 +134,10 @@ def test_configured_fallback_policy_selects_new_stock_provider() -> None:
     )
 
     assert decision.selected_provider == "unsplash"
-    assert decision.fallback_chain[:4] == ["unsplash", "pixabay", "openverse", "svg"]
-    assert high_risk_decision.fallback_chain == ["openverse", "svg"]
+    assert decision.fallback_chain[:3] == ["unsplash", "pixabay", "openverse"]
+    assert "svg" not in decision.fallback_chain
+    assert {"provider": "svg", "reason": "svg_not_allowed_for_slot"} in decision.skipped_providers
+    assert high_risk_decision.fallback_chain == ["openverse"]
 
 
 def test_explicit_giphy_preference_is_not_removed_by_humor_tag_guard() -> None:
@@ -211,6 +215,42 @@ def test_fallback_slot_does_not_mark_serious_paragraph_as_meme() -> None:
     assert "humor" not in slot.intent_tags
     assert "meme" not in slot.intent_tags
     assert "meme" in slot.must_avoid
+
+
+def test_fallback_real_photo_slot_marks_svg_as_not_allowed() -> None:
+    block = MarkdownSemanticBlock(
+        block_id="section_1_p1",
+        section_id="section_1",
+        section_title="深圳科技地标",
+        block_type="paragraph",
+        paragraph_index=1,
+        text="腾讯滨海大厦的连廊和玻璃幕墙展示深圳科技建筑气质。",
+        excerpt="腾讯滨海大厦的连廊和玻璃幕墙展示深圳科技建筑气质。",
+        anchor_hash="hash_section_1_p1",
+        start_offset=0,
+        end_offset=30,
+        word_count=30,
+    )
+
+    slot = _fallback_visual_slot(
+        slot_id="asset_slot_pexels",
+        block=block,
+        selected_title="深圳科技地标",
+        preferred_provider="pexels",
+    )
+
+    assert slot.visual_type == "real_photo"
+    assert slot.provider_preference == ["pexels"]
+    assert slot.provider_constraints["image_role"] == "real_scene"
+    assert slot.provider_constraints["svg_allowed"] is False
+    assert slot.svg_allowed is False
+
+
+def test_missing_visual_preference_defaults_to_real_image_sources() -> None:
+    providers = _preferred_asset_providers(SimpleNamespace(input_json={}))
+
+    assert providers[:3] == ["pexels", "openverse", "pixabay"]
+    assert providers[-1] == "svg"
 
 
 def test_provider_svg_wraps_long_chinese_copy() -> None:

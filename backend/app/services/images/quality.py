@@ -110,6 +110,17 @@ class VisionQualityGate:
         slot: VisualSlotPlan,
         selected: SelectedAssetCandidate,
     ) -> VisionQualityResult:
+        if _is_svg_like(selected) and not _svg_allowed_for_slot(slot):
+            return VisionQualityResult(
+                passed=False,
+                score=0,
+                reasons=["当前段落需要真实图片，SVG 不符合使用资格"],
+                required_entities_present=False,
+                forbidden_entities_absent=True,
+                story_role_match=False,
+                watermark_or_text_risk="low",
+                action="skip_slot",
+            )
         if (
             slot.visual_type in {"diagram", "icon", "concept_svg", "chart"}
             or selected.candidate.provider in {"svg", "mermaid", "iconify"}
@@ -257,6 +268,34 @@ def _candidate_text(selected: SelectedAssetCandidate) -> str:
         ]
         if value
     ).lower()
+
+
+def _is_svg_like(selected: SelectedAssetCandidate) -> bool:
+    return selected.candidate.provider in {"svg", "mermaid", "iconify"} or (
+        selected.candidate.asset_type in {"svg", "diagram", "icon"}
+    )
+
+
+def _svg_allowed_for_slot(slot: VisualSlotPlan) -> bool:
+    explicit = slot.svg_allowed
+    if explicit is None and "svg_allowed" in slot.provider_constraints:
+        explicit = bool(slot.provider_constraints.get("svg_allowed"))
+    if explicit is not None:
+        return bool(explicit)
+
+    image_role = str(slot.image_role or slot.provider_constraints.get("image_role") or "")
+    concreteness = str(
+        slot.concreteness_level
+        or slot.provider_constraints.get("concreteness_level")
+        or ""
+    )
+    if image_role in {"entity_photo", "real_scene", "hero_cover"}:
+        return False
+    if concreteness in {"specific_entity", "specific_scene"}:
+        return False
+    if slot.visual_type in {"diagram", "chart", "concept_svg", "icon"}:
+        return True
+    return slot.visual_type not in {"real_photo", "generated_image"}
 
 
 def _story_role_matches(*, story_role: str, slot: VisualSlotPlan, candidate_text: str) -> bool:

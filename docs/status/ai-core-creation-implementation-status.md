@@ -285,6 +285,16 @@
   - 根据浏览器标注反馈，`EditorView` 不再渲染右侧 `AssetStrategyPanel`，编辑器正文区域改为单列布局。
   - 编辑页顶部“素材包”下载能力保留，继续通过文章素材列表判断是否存在可下载素材。
   - 新增 `EditorView` 单元测试覆盖编辑页不再渲染素材策略面板；已执行 `npm run test:unit -- EditorView.test.ts`，结果通过。
+- 2026-05-23 文章真实图片相关性优化：
+  - 根据 `docs/design/article-realistic-image-relevance-optimization-design.md` 完成首批核心实现，重点解决真实场景和具体实体段落被 SVG 兜底、泛图库图片误插入、低相关图片缺少前端解释的问题。
+  - `VisualSlotPlan` 新增 `image_role`、`concreteness_level`、`acceptable_asset_kinds`、`must_include_entities`、`must_include_concepts`、`forbidden_generic_terms`、`search_queries_zh`、`search_queries_en`、`svg_allowed`、`svg_allowed_reason` 和 `skip_if_low_relevance`，兼容旧数据默认值。
+  - `asset_analysis_agent_v1.md` 现在要求配图规划输出图片角色、双语查询、SVG 使用资格和低相关跳过策略；真实人物、地点、建筑、产品、案例现场和生活场景必须优先真实图库或 AI 位图。
+  - `ArticleCreationRunner` 默认配图偏好从纯 `svg` 调整为 `pexels -> openverse -> pixabay -> svg`；fallback slot 会根据 `visual_type` 写入 `image_role`、`concreteness_level` 和 `svg_allowed`，真实照片槽不再自动追加 SVG fallback。
+  - `ImageServiceStrategy` 新增 SVG eligibility 判断。`real_photo`、`generated_image`、`entity_photo`、`real_scene`、`hero_cover`、`specific_entity` 和 `specific_scene` 场景会移除 SVG fallback；所有真实来源或 AI 位图不可用时返回 `skip_slot`，而不是生成廉价 SVG。
+  - `AssetSelector` 会阻断 `raw_metadata.generic_stock_risk=high` 的候选；`VisionQualityGate` 不再无条件放过 SVG / Mermaid / Iconify，当槽位不允许 SVG 时返回 `skip_slot`。
+  - `VisualAssetOrchestrator` 会把跳过槽位作为 `provider=skip_slot`、`asset_type=skipped` 的 `asset_results` 返回，保留 `metadata.user_visible_message`、`metadata.strategy.attempted_providers` 和 `metadata.quality_gate.vision.generic_stock_risk`，但不创建 `Asset` 入库记录，也不插入正文图片。
+  - `AssetStrategyPanel` 支持展示低相关跳过状态、尝试过的 provider 和泛图库风险，方便用户判断为什么没有插入图片。
+  - 新增后端测试 `backend/tests/test_realistic_image_relevance.py`；更新配图编排、多来源策略和素材面板测试。已执行 `backend/.venv/bin/python -m pytest backend/tests/test_realistic_image_relevance.py backend/tests/test_article_visual_orchestration.py backend/tests/test_image_source_optimization.py backend/tests/test_multi_source_image_services.py`（47 passed）和 `npm run test:unit -- AssetStrategyPanel.test.ts`（7 passed）。
 - 2026-05-22 Editorial Intelligence Layer 实现补充：
   - 根据 `docs/design/article-editorial-intelligence-layer-design.md` 和 `docs/plans/editorial-intelligence-implementation-plan.md` 完成首批实现，保持用户可见 5 个智能体不变，在内部新增编辑质量增强层。
   - 新增 `backend/app/ai/editorial_schemas.py`，定义 `EditorialBrief`、`ReaderJourneyPlan`、`EditorialQualityReport`、`BodyQualityReport`、`ClaimLedger`、`VisualNarrativeReport`、`VisionQualityResult` 和 `FinalEditorialQualityReport`。

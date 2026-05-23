@@ -1549,7 +1549,7 @@ def _asset_plan_review_required(run: ArticleRun) -> bool:
 def _preferred_asset_providers(run: ArticleRun) -> list[str]:
     visual_preference = run.input_json.get("visual_preference")
     if not isinstance(visual_preference, list):
-        return ["svg"]
+        return ["pexels", "openverse", "pixabay", "svg"]
     providers: list[str] = []
     allowed = (
         "pexels",
@@ -1572,7 +1572,7 @@ def _preferred_asset_providers(run: ArticleRun) -> list[str]:
         normalized = _normalize_provider_name(provider)
         if normalized in allowed and normalized not in providers:
             providers.append(normalized)
-    return providers or ["svg"]
+    return providers or ["pexels", "openverse", "pixabay", "svg"]
 
 
 def _preferred_asset_provider(run: ArticleRun) -> str:
@@ -1610,10 +1610,10 @@ def _fallback_visual_slot(
     has_meme_intent = _block_has_meme_intent(block=block, selected_title=selected_title)
     if meme_provider and has_meme_intent:
         provider_preference.append("nano_banana")
-    if "svg" not in provider_preference and (not meme_provider or not has_meme_intent):
-        provider_preference.append("svg")
     if meme_provider and not has_meme_intent:
         visual_type, intent_tags = "concept_svg", []
+        image_role = "concept_model"
+        concreteness_level = "abstract_concept"
         visual_intent = f"用清晰信息图表达段落内容：{block.excerpt}"
         negative_prompt = (
             "meme, reaction face, joke template, cartoon smiley, unrelated beach, "
@@ -1631,13 +1631,31 @@ def _fallback_visual_slot(
             "requested_provider": preferred_provider,
             "meme_intent_missing": True,
             "fallback_provider": "svg",
+            "image_role": image_role,
+            "concreteness_level": concreteness_level,
+            "svg_allowed": True,
+            "svg_allowed_reason": "严肃段落不适合表情包，改用受控概念图表达。",
         }
     else:
         visual_type, intent_tags = _visual_type_for_provider(preferred_provider)
+        image_role, concreteness_level = _image_role_for_visual_type(visual_type)
         visual_intent = f"围绕段落内容配图：{block.excerpt}"
         negative_prompt = "unrelated beach, generic stock photo, watermark, text logo"
         must_avoid = ["beach", "sunset", "unrelated"]
-        provider_constraints = {}
+        svg_allowed = visual_type in {"diagram", "chart", "concept_svg", "icon"}
+        provider_constraints = {
+            "image_role": image_role,
+            "concreteness_level": concreteness_level,
+            "svg_allowed": svg_allowed,
+        }
+        if svg_allowed:
+            provider_constraints["svg_allowed_reason"] = "段落适合结构化图解或概念示意。"
+    if (
+        bool(provider_constraints.get("svg_allowed"))
+        and "svg" not in provider_preference
+        and not (meme_provider and has_meme_intent)
+    ):
+        provider_preference.append("svg")
     return VisualSlotPlan(
         slot_id=slot_id,
         section_id=block.section_id,
@@ -1662,6 +1680,17 @@ def _fallback_visual_slot(
         priority=1,
         intent_tags=[*intent_tags, *profile.visual_rules.preferred_visual_roles[:2]],
         style_preset=profile.label,
+        image_role=image_role,
+        concreteness_level=concreteness_level,
+        search_queries_en=[query] if _looks_english_query(query) else [],
+        search_queries_zh=[query] if not _looks_english_query(query) else [],
+        svg_allowed=bool(provider_constraints.get("svg_allowed")),
+        svg_allowed_reason=(
+            str(provider_constraints.get("svg_allowed_reason"))
+            if provider_constraints.get("svg_allowed_reason")
+            else None
+        ),
+        skip_if_low_relevance=True,
         provider_constraints=provider_constraints,
     )
 
@@ -1770,8 +1799,12 @@ def _normalize_visual_slot(slot: VisualSlotPlan) -> VisualSlotPlan:
         if normalized and normalized not in provider_preference:
             provider_preference.append(normalized)
     if not provider_preference:
-        provider_preference.append("svg")
-    if "svg" not in provider_preference and provider_preference[0] not in _MEME_PROVIDERS:
+        provider_preference.append("svg" if _svg_allowed_for_visual_slot(slot) else "pexels")
+    if (
+        _svg_allowed_for_visual_slot(slot)
+        and "svg" not in provider_preference
+        and provider_preference[0] not in _MEME_PROVIDERS
+    ):
         provider_preference.append("svg")
     return slot.model_copy(update={"provider_preference": provider_preference})
 
@@ -1796,6 +1829,45 @@ def _visual_type_for_provider(provider: str) -> tuple[str, list[str]]:
         "giphy": ("humor_meme", ["humor", "meme"]),
         "svg": ("concept_svg", []),
     }.get(provider, ("concept_svg", []))
+
+
+def _image_role_for_visual_type(visual_type: str) -> tuple[str, str]:
+    mapping = {
+        "real_photo": ("real_scene", "specific_scene"),
+        "generated_image": ("mood_visual", "specific_scene"),
+        "diagram": ("process_diagram", "abstract_concept"),
+        "chart": ("data_chart", "abstract_concept"),
+        "icon": ("icon_card", "abstract_concept"),
+        "concept_svg": ("concept_model", "abstract_concept"),
+        "humor_meme": ("humor_meme", "abstract_concept"),
+    }
+    return mapping.get(visual_type, ("concept_model", "abstract_concept"))
+
+
+def _looks_english_query(value: str) -> bool:
+    return bool(value) and value.isascii()
+
+
+def _svg_allowed_for_visual_slot(slot: VisualSlotPlan) -> bool:
+    explicit = slot.svg_allowed
+    if explicit is None and "svg_allowed" in slot.provider_constraints:
+        explicit = bool(slot.provider_constraints.get("svg_allowed"))
+    if explicit is not None:
+        return bool(explicit)
+
+    image_role = str(slot.image_role or slot.provider_constraints.get("image_role") or "")
+    concreteness = str(
+        slot.concreteness_level
+        or slot.provider_constraints.get("concreteness_level")
+        or ""
+    )
+    if image_role in {"entity_photo", "real_scene", "hero_cover"}:
+        return False
+    if concreteness in {"specific_entity", "specific_scene"}:
+        return False
+    if slot.visual_type in {"diagram", "chart", "concept_svg", "icon"}:
+        return True
+    return slot.visual_type not in {"real_photo", "generated_image"}
 
 
 def _block_has_meme_intent(*, block: MarkdownSemanticBlock, selected_title: str) -> bool:

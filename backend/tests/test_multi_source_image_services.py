@@ -199,7 +199,13 @@ def test_image_service_strategy_selects_provider_by_visual_type() -> None:
 
         assert decision.selected_provider == expected_provider
         assert decision.fallback_chain[0] == expected_provider
-        assert "svg" in decision.fallback_chain or expected_provider == "bing_meme"
+        if slot.visual_type in {"real_photo", "generated_image"}:
+            assert "svg" not in decision.fallback_chain
+            assert {"provider": "svg", "reason": "svg_not_allowed_for_slot"} in (
+                decision.skipped_providers
+            )
+        else:
+            assert "svg" in decision.fallback_chain or expected_provider == "bing_meme"
 
 
 def test_default_registry_injects_ai_client_into_svg_provider() -> None:
@@ -254,8 +260,12 @@ def test_image_service_strategy_respects_quota_and_mermaid_availability() -> Non
         context=context,
     )
 
-    assert image_decision.selected_provider == "svg"
+    assert image_decision.selected_provider == "skip_slot"
+    assert image_decision.fallback_chain == []
     assert {"provider": "nano_banana", "reason": "ai_image_generation_quota_exhausted"} in (
+        image_decision.skipped_providers
+    )
+    assert {"provider": "svg", "reason": "svg_not_allowed_for_slot"} in (
         image_decision.skipped_providers
     )
     assert diagram_decision.selected_provider == "svg"

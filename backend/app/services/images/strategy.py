@@ -52,6 +52,7 @@ class ImageServiceStrategy:
         else:
             chain = _dedupe([*preferred, *default_chain])
         skipped: list[dict] = []
+        svg_allowed = _svg_allowed_for_slot(slot)
         has_meme_intent = _has_meme_intent(slot=slot)
         if not has_meme_intent:
             removed_meme_providers = [
@@ -85,7 +86,14 @@ class ImageServiceStrategy:
                 {"provider": provider, "reason": "high_risk_meme_blocked"}
                 for provider in removed_meme_providers
             )
-        if "svg" not in chain and slot.visual_type != "humor_meme":
+        if not svg_allowed:
+            removed_svg = [provider for provider in chain if provider == "svg"]
+            chain = [provider for provider in chain if provider != "svg"]
+            skipped.extend(
+                {"provider": provider, "reason": "svg_not_allowed_for_slot"}
+                for provider in removed_svg
+            )
+        if svg_allowed and "svg" not in chain and slot.visual_type != "humor_meme":
             chain.append("svg")
 
         available_chain: list[str] = []
@@ -104,8 +112,16 @@ class ImageServiceStrategy:
             available_chain.append(provider)
 
         if not available_chain:
-            available_chain = ["svg"]
-        if "svg" not in available_chain and slot.visual_type != "humor_meme":
+            return ProviderDecision(
+                slot_id=slot.slot_id,
+                selected_provider="skip_slot",
+                fallback_chain=[],
+                reason=_skip_reason_for_slot(slot),
+                skipped_providers=skipped,
+                cost_tier="none",
+                risk_level=slot.risk_level,
+            )
+        if svg_allowed and "svg" not in available_chain and slot.visual_type != "humor_meme":
             available_chain.append("svg")
 
         selected = available_chain[0]
@@ -362,3 +378,31 @@ def _cost_tier_for_provider(*, provider: str, settings: Settings) -> str:
     if isinstance(configured, str) and configured:
         return configured
     return _COST_TIERS.get(provider, "low")
+
+
+def _svg_allowed_for_slot(slot: VisualSlotPlan) -> bool:
+    explicit = slot.svg_allowed
+    if explicit is None and "svg_allowed" in slot.provider_constraints:
+        explicit = bool(slot.provider_constraints.get("svg_allowed"))
+    if explicit is not None:
+        return bool(explicit)
+
+    image_role = str(slot.image_role or slot.provider_constraints.get("image_role") or "")
+    concreteness = str(
+        slot.concreteness_level
+        or slot.provider_constraints.get("concreteness_level")
+        or ""
+    )
+    if image_role in {"entity_photo", "real_scene", "hero_cover"}:
+        return False
+    if concreteness in {"specific_entity", "specific_scene"}:
+        return False
+    if slot.visual_type in {"diagram", "chart", "concept_svg", "icon"}:
+        return True
+    return slot.visual_type not in {"real_photo", "generated_image"}
+
+
+def _skip_reason_for_slot(slot: VisualSlotPlan) -> str:
+    if not _svg_allowed_for_slot(slot):
+        return "未找到可用真实图片来源，且当前段落不允许使用 SVG 兜底，跳过该配图槽以避免错图。"
+    return "没有可用图片 provider，跳过该配图槽。"

@@ -204,7 +204,8 @@ async def test_article_creation_runner_auto_mode_completes_article_without_hitl_
     assert "asset_results" in run.state_json
     assert assets[0].metadata_json["quality_gate"]["vision"]["passed"] is True
     assert run.state_json["asset_plan"]["slots"][0]["provider_preference"][0] == "pexels"
-    assert "svg" in run.state_json["asset_plan"]["slots"][0]["provider_preference"]
+    assert "svg" not in run.state_json["asset_plan"]["slots"][0]["provider_preference"]
+    assert run.state_json["asset_plan"]["slots"][0]["svg_allowed"] is False
     assert "run.started" in event_names
     assert "editorial.brief.created" in event_names
     assert "title.candidates.created" in event_names

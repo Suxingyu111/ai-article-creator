@@ -118,7 +118,7 @@ def test_article_composer_inserts_image_after_target_paragraph_not_top_or_tail()
     assert image_blocks[0]["match_score"] == 88
 
 
-def test_visual_asset_plan_normalization_adds_svg_fallback_provider() -> None:
+def test_visual_asset_plan_normalization_does_not_add_svg_for_real_entity_photo() -> None:
     slot = VisualSlotPlan(
         slot_id="img_tencent",
         section_id="section_1",
@@ -140,11 +140,50 @@ def test_visual_asset_plan_normalization_adds_svg_fallback_provider() -> None:
         must_avoid=["人物特写"],
         match_threshold=75,
         priority=1,
+        provider_constraints={
+            "image_role": "entity_photo",
+            "concreteness_level": "specific_entity",
+            "svg_allowed": False,
+        },
     )
 
     normalized = _normalize_visual_asset_plan(VisualAssetPlan(slots=[slot]))
 
-    assert normalized.slots[0].provider_preference == ["pexels", "svg"]
+    assert normalized.slots[0].provider_preference == ["pexels"]
+
+
+def test_visual_asset_plan_normalization_keeps_svg_for_diagram_slots() -> None:
+    slot = VisualSlotPlan(
+        slot_id="img_workflow",
+        section_id="section_1",
+        target_block_id="section_1_p1",
+        paragraph_index=1,
+        anchor_hash="anchor_1",
+        paragraph_excerpt="文章生成流程包括选题、标题、大纲、正文和配图复核。",
+        visual_intent="用流程图展示文章生成工作流。",
+        visual_type="diagram",
+        placement_kind="inline",
+        insertion_rule="after_paragraph",
+        search_queries=["article generation workflow"],
+        generation_prompt="文章生成流程图。",
+        alt_text="文章生成流程图",
+        caption="文章生成工作流",
+        provider_preference=["mermaid"],
+        aspect_ratio="16:9",
+        must_include=[],
+        must_avoid=[],
+        match_threshold=75,
+        priority=1,
+        provider_constraints={
+            "image_role": "process_diagram",
+            "concreteness_level": "abstract_concept",
+            "svg_allowed": True,
+        },
+    )
+
+    normalized = _normalize_visual_asset_plan(VisualAssetPlan(slots=[slot]))
+
+    assert normalized.slots[0].provider_preference == ["mermaid", "svg"]
 
 
 @pytest.mark.asyncio

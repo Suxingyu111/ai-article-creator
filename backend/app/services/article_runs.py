@@ -357,8 +357,23 @@ class ArticleRunService:
                 revised["provider_preference"] = ["svg"]
                 revised["visual_type"] = "concept_svg"
             if "真实" in instruction:
-                revised["provider_preference"] = ["pexels", "svg"]
+                revised["provider_preference"] = ["pexels"]
                 revised["visual_type"] = "real_photo"
+                revised["image_role"] = "real_scene"
+                revised["concreteness_level"] = "specific_scene"
+                revised["svg_allowed"] = False
+                revised["svg_allowed_reason"] = None
+                provider_constraints = revised.get("provider_constraints")
+                if not isinstance(provider_constraints, dict):
+                    provider_constraints = {}
+                provider_constraints.update(
+                    {
+                        "image_role": "real_scene",
+                        "concreteness_level": "specific_scene",
+                        "svg_allowed": False,
+                    }
+                )
+                revised["provider_constraints"] = provider_constraints
             revised_slots.append(revised)
         revised_plan = {"slots": revised_slots}
         review_state = state.get("asset_plan_review")

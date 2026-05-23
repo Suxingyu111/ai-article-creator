@@ -89,6 +89,10 @@ class AssetSelector:
             )
         if _contains_any(candidate_text, negative_text):
             semantic_score = max(0, semantic_score - 35)
+        generic_stock_risk = str(candidate.raw_metadata.get("generic_stock_risk") or "").lower()
+        generic_stock_blocked = generic_stock_risk == "high"
+        if generic_stock_blocked:
+            semantic_score = min(semantic_score, 35)
         visual_quality_score = _visual_quality_score(candidate)
         placement_fit_score = 90 if candidate.asset_type in {"image", "svg"} else 75
         source_reliability_score = 90 if candidate.source_url else 70
@@ -110,7 +114,7 @@ class AssetSelector:
             and final_score >= _REAL_IMAGE_MIN_FINAL_SCORE
             and semantic_score >= _REAL_IMAGE_MIN_SEMANTIC_SCORE
         )
-        passed = exact_passed or real_image_passed
+        passed = (exact_passed or real_image_passed) and not generic_stock_blocked
         return AssetMatchAssessment(
             candidate_id=candidate.candidate_id,
             slot_id=slot.slot_id,
@@ -126,7 +130,13 @@ class AssetSelector:
                 if passed
                 else None
             ),
-            rejected_reason=None if passed else f"候选素材综合评分 {final_score}，低于匹配阈值。",
+            rejected_reason=(
+                None
+                if passed
+                else "候选素材泛图库风险过高，不适合自动插入。"
+                if generic_stock_blocked
+                else f"候选素材综合评分 {final_score}，低于匹配阈值。"
+            ),
         )
 
     def select_best(

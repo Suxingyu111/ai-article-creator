@@ -36,6 +36,79 @@ class GeneratedSlotAsset:
     failures: list[dict[str, Any]]
 
 
+def skipped_slot_asset_result(
+    *,
+    slot: VisualSlotPlan,
+    reason: str,
+    attempted_providers: list[str],
+    failures: list[dict[str, Any]],
+    best_failed_score: int | None = None,
+) -> dict[str, Any]:
+    score = int(best_failed_score or 0)
+    return {
+        "slot_id": slot.slot_id,
+        "asset_id": f"skip_{slot.slot_id}",
+        "provider": "skip_slot",
+        "asset_type": "skipped",
+        "storage_url": None,
+        "source_url": None,
+        "alt_text": slot.alt_text,
+        "caption": slot.caption,
+        "section_id": slot.section_id,
+        "target_block_id": slot.target_block_id,
+        "paragraph_index": slot.paragraph_index,
+        "anchor_hash": slot.anchor_hash,
+        "match_score": score,
+        "selected_reason": "没有找到足够相关的图片，已跳过该配图槽。",
+        "strategy_reason": reason,
+        "metadata": {
+            "action": "skip_slot",
+            "skip_reason": reason,
+            "user_visible_message": "该段落没有找到足够相关的图片，已跳过以避免错图。",
+            "slot": {
+                "slot_id": slot.slot_id,
+                "section_id": slot.section_id,
+                "target_block_id": slot.target_block_id,
+                "paragraph_index": slot.paragraph_index,
+                "anchor_hash": slot.anchor_hash,
+                "visual_type": slot.visual_type,
+                "visual_intent": slot.visual_intent,
+                "paragraph_excerpt": slot.paragraph_excerpt,
+                "image_role": slot.image_role or slot.provider_constraints.get("image_role"),
+                "svg_allowed": slot.svg_allowed
+                if slot.svg_allowed is not None
+                else slot.provider_constraints.get("svg_allowed"),
+            },
+            "strategy": {
+                "selected_provider": "skip_slot",
+                "attempted_providers": attempted_providers,
+                "failures": failures,
+            },
+            "candidate": {
+                "match_score": score,
+                "selected_reason": "所有候选低相关或不可用。",
+            },
+            "quality_gate": {
+                "passed": False,
+                "score": score,
+                "reasons": ["低相关图片已跳过"],
+                "action": "skip_slot",
+                "vision": {
+                    "passed": False,
+                    "score": score,
+                    "reasons": ["图片主体与段落实体不匹配或无可用候选"],
+                    "required_entities_present": False,
+                    "forbidden_entities_absent": True,
+                    "story_role_match": False,
+                    "generic_stock_risk": "high",
+                    "watermark_or_text_risk": "low",
+                    "action": "skip_slot",
+                },
+            },
+        },
+    }
+
+
 def _max_asset_slots_for_run(run: ArticleRun, settings: Settings) -> int:
     limits = (run.input_json or {}).get("membership_limits")
     if isinstance(limits, dict):
@@ -138,6 +211,10 @@ class VisualAssetOrchestrator:
                     data={"slot_id": slot.slot_id, "error_code": "asset_slot_skipped"},
                 )
                 continue
+            if isinstance(generated, dict) and generated.get("provider") == "skip_slot":
+                failed_count += 1
+                results.append(generated)
+                continue
             if isinstance(generated, GeneratedSlotAsset):
                 result, placement, source_url = await self._persist_asset_and_placement(
                     run=run,
@@ -191,7 +268,7 @@ class VisualAssetOrchestrator:
         context: ImageServiceContext,
         used_source_urls: set[str],
         source_lock: asyncio.Lock,
-    ) -> GeneratedSlotAsset | None:
+    ) -> GeneratedSlotAsset | dict[str, Any] | None:
         decision = self.strategy.decide(slot=slot, context=context)
         await self.events.publish(
             run_id=run.id,
@@ -444,7 +521,17 @@ class VisualAssetOrchestrator:
             event="asset.slot.skipped",
             data={"slot_id": slot.slot_id, "reason": "all_providers_failed", "failures": failures},
         )
-        return None
+        attempted_providers = decision.fallback_chain or [
+            str(item.get("provider"))
+            for item in decision.skipped_providers
+            if isinstance(item, dict) and item.get("provider")
+        ]
+        return skipped_slot_asset_result(
+            slot=slot,
+            reason="all_providers_failed",
+            attempted_providers=attempted_providers,
+            failures=failures or decision.skipped_providers,
+        )
 
     async def _generate_first_available_payload(
         self,

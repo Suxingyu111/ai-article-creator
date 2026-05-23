@@ -126,6 +126,17 @@ class VisualSlotPlan(BaseModel):
     intent_tags: list[str] = Field(default_factory=list)
     risk_level: Literal["low", "medium", "high"] = "low"
     style_preset: str | None = None
+    image_role: str | None = None
+    concreteness_level: str | None = None
+    acceptable_asset_kinds: list[str] = Field(default_factory=list)
+    must_include_entities: list[str] = Field(default_factory=list)
+    must_include_concepts: list[str] = Field(default_factory=list)
+    forbidden_generic_terms: list[str] = Field(default_factory=list)
+    search_queries_zh: list[str] = Field(default_factory=list)
+    search_queries_en: list[str] = Field(default_factory=list)
+    svg_allowed: bool | None = None
+    svg_allowed_reason: str | None = None
+    skip_if_low_relevance: bool = True
     provider_constraints: dict = Field(default_factory=dict)
 
 

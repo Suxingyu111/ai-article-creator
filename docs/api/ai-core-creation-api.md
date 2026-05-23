@@ -832,6 +832,7 @@ interface ArticleListItem {
 - Pexels、Unsplash、Pixabay、Openverse、Nano Banana、OpenAI Images、Mermaid、Iconify、本地表情包模板、Imgflip、GIPHY、Bing 表情包搜索和 SVG 概念图都会先生成最终 payload，再统一写入 storage。
 - 系统只上传最终选中的素材，不上传全部候选。
 - Provider 失败、低匹配、质量门不通过、下载失败或缺少配置时，会按 `ImageServiceStrategy` 的 `fallback_chain` 尝试下一个 provider。
+- 真实照片和原创位图槽位现在执行“真实优先、SVG 受限”策略：当槽位 `image_role` 为 `entity_photo`、`real_scene`、`hero_cover`，或 `concreteness_level` 为 `specific_entity`、`specific_scene` 时，策略层会移除 `svg` fallback，并在 `skipped_providers` 中记录 `svg_not_allowed_for_slot`。如果所有真实图库或 AI 位图 provider 都不可用，生成阶段返回 `provider=skip_slot` 的跳过结果，不创建素材文件、不插入正文图片。
 - `IMAGE_FALLBACK_POLICY_CONFIG` 可按 `visual_type` 配置独立降级链；配置存在时覆盖模型返回的 provider 偏好。
 - `IMAGE_PROVIDER_POLICY_CONFIG` 可控制 provider 启用状态、必需配置和成本层级。
 - `nano_banana` 会在策略层检查 `ai_image_generation` 权益和剩余额度；普通限额用户额度为 0 时自动跳过并 fallback，`membership.unlimited_usage=true` 的 admin / VIP 上下文不会被 0 配额快照误判为耗尽。
@@ -842,8 +843,9 @@ interface ArticleListItem {
 - 本地表情包模板、Imgflip、GIPHY 和 Bing 表情包只在配图槽 `intent_tags` 或段落/标题/提示词明确包含表情包、meme、reaction、emoji、幽默、吐槽、玩笑、梗图等社交幽默意图时参与最终 provider 决策。仅因为用户在“全部图片来源”中勾选了表情包来源，不会把严肃段落强制插入表情包；策略会记录 `skipped_providers.reason=meme_intent_missing` 并回退到 `svg` 或后续安全 provider。
 - 外部下载的图库 / 表情包素材必须返回受支持图片 MIME，目前支持 `image/jpeg`、`image/png`、`image/webp` 和 `image/gif`；`text/html` 等响应会被拒绝并触发候选重试或 provider fallback。
 - Iconify 真实模式不会把裸图标直接插入正文，而是先清洗 SVG，再生成带标题、段落意图和来源 metadata 的统一图标卡片 SVG。
-- SVG 概念图在真实模式下会优先调用 `DEEPSEEK_MODEL_FAST` 生成与段落内容、配图意图、标题和关键词一致的原创 SVG 代码；提示词禁止使用 emoji、Unicode 图标或字符画，服务层也会剥离 emoji 符号，修复文本节点里的裸 `<` / `&`，再通过 XML parser 校验 SVG 根节点，并继续经过 SVG 安全规则和大小限制校验。模型不可用、返回非 SVG 或命中安全拦截时，才降级为本地安全 SVG fallback；本地 fallback 会对标题、配图意图和段落摘要做多行 `<tspan>` 换行，避免长中文文本横向溢出。AI 生成成功时，素材 metadata 会包含 `persistence_status=ai_svg_generated`、`generation_mode=ai_svg`、`ai_model` 和 `design_summary`。
+- SVG 概念图在真实模式下会优先调用 `DEEPSEEK_MODEL_FAST` 生成与段落内容、配图意图、标题和关键词一致的原创 SVG 代码；提示词禁止使用 emoji、Unicode 图标或字符画，服务层也会剥离 emoji 符号，修复文本节点里的裸 `<` / `&`，再通过 XML parser 校验 SVG 根节点，并继续经过 SVG 安全规则和大小限制校验。模型不可用、返回非 SVG 或命中安全拦截时，才降级为本地安全 SVG fallback；本地 fallback 会对标题、配图意图和段落摘要做多行 `<tspan>` 换行，避免长中文文本横向溢出。AI 生成成功时，素材 metadata 会包含 `persistence_status=ai_svg_generated`、`generation_mode=ai_svg`、`ai_model` 和 `design_summary`。SVG 只适合 `diagram`、`chart`、`concept_svg`、`icon` 等结构化表达槽位；真实实体、真实场景和原创位图槽位默认不允许使用 SVG 冒充。
 - `metadata.attribution` 保存来源、作者、授权策略和署名要求；`metadata.quality_gate` 保存图文质量门分数、原因和动作；`metadata.derivatives.original` 保存最终入库原始素材。
+- 跳过低相关素材时，工作流会在 `asset_results` 中保留一条 `provider=skip_slot`、`asset_type=skipped` 的展示结果。其 `metadata.action` 为 `skip_slot`，`metadata.user_visible_message` 会说明“已跳过以避免错图”，`metadata.strategy.attempted_providers` 记录尝试过的 provider，`metadata.quality_gate.vision.generic_stock_risk` 可供前端展示低相关或泛图库风险。
 
 前端本地开发需要代理 `/generated-assets` 到后端；生产环境需要保证该路径由 API 服务或同域静态服务托管。
 

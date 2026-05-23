@@ -126,6 +126,47 @@ describe('AssetStrategyPanel', () => {
     expect(wrapper.text()).toContain('视觉内容符合叙事角色')
   })
 
+  it('shows skipped slot evidence when low relevance blocks image insertion', () => {
+    const wrapper = mount(AssetStrategyPanel, {
+      props: {
+        assets: [
+          {
+            id: 'skip_asset_slot_3',
+            provider: 'skip_slot',
+            asset_type: 'skipped',
+            title: '真实场景配图已跳过',
+            metadata: {
+              action: 'skip_slot',
+              skip_reason: 'all_candidates_low_relevance',
+              user_visible_message: '该段落没有找到足够相关的图片，已跳过以避免错图。',
+              slot: {
+                section_id: 'section_3',
+                paragraph_index: 2,
+              },
+              strategy: {
+                attempted_providers: ['pexels', 'unsplash', 'openai_image'],
+              },
+              quality_gate: {
+                vision: {
+                  passed: false,
+                  score: 42,
+                  generic_stock_risk: 'high',
+                  reasons: ['图片主体与段落实体不匹配'],
+                },
+              },
+            },
+          },
+        ],
+      },
+    })
+
+    expect(wrapper.text()).toContain('真实场景配图已跳过')
+    expect(wrapper.text()).toContain('已跳过低相关图片')
+    expect(wrapper.text()).toContain('该段落没有找到足够相关的图片')
+    expect(wrapper.text()).toContain('尝试来源：pexels → unsplash → openai_image')
+    expect(wrapper.text()).toContain('泛图库风险：high')
+  })
+
   it('emits asset revision actions from result controls', async () => {
     const wrapper = mount(AssetStrategyPanel, {
       props: {

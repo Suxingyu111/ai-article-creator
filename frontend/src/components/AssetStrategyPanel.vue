@@ -25,6 +25,7 @@ const strategies = [
   { provider: 'giphy', name: 'GIPHY', icon: 'lucide:badge-play', state: '动图' },
   { provider: 'bing_meme', name: '表情包搜索', icon: 'lucide:smile-plus', state: '多源' },
   { provider: 'svg', name: 'SVG 概念图', icon: 'lucide:panel-top', state: '概念图' },
+  { provider: 'skip_slot', name: '已跳过', icon: 'lucide:circle-slash', state: '低相关' },
 ]
 
 const selectedProvider = ref<string | null>(null)
@@ -75,6 +76,7 @@ const providerLabels: Record<string, string> = {
   bing_meme: '表情包搜索',
   giphy: 'GIPHY 动图',
   svg: 'SVG 概念图',
+  skip_slot: '已跳过低相关图片',
 }
 
 const assetTypeLabels: Record<string, string> = {
@@ -82,6 +84,7 @@ const assetTypeLabels: Record<string, string> = {
   diagram: '流程图',
   icon: '图标卡片',
   svg: '概念图',
+  skipped: '已跳过',
 }
 
 function assetLabel(asset: Record<string, unknown>) {
@@ -203,6 +206,34 @@ function assetVision(asset: Record<string, unknown>) {
   if (typeof vision.score !== 'number') return ''
   const reasons = Array.isArray(vision.reasons) ? vision.reasons.map(String).join('、') : ''
   return reasons ? `Vision ${vision.score}：${reasons}` : `Vision ${vision.score}`
+}
+
+function assetSkipStatus(asset: Record<string, unknown>) {
+  const metadata = assetMetadata(asset)
+  if (assetProvider(asset) !== 'skip_slot' && metadata.action !== 'skip_slot') return ''
+  const message =
+    typeof metadata.user_visible_message === 'string'
+      ? metadata.user_visible_message
+      : '该段落没有找到足够相关的图片，已跳过以避免错图。'
+  return `已跳过低相关图片：${message}`
+}
+
+function assetAttemptedProviders(asset: Record<string, unknown>) {
+  const strategy = nestedRecord(assetMetadata(asset), 'strategy')
+  const attempted = strategy.attempted_providers
+  if (Array.isArray(attempted) && attempted.length) {
+    return `尝试来源：${attempted.map((item) => String(item)).join(' → ')}`
+  }
+  return ''
+}
+
+function assetVisionRisk(asset: Record<string, unknown>) {
+  const quality = nestedRecord(assetMetadata(asset), 'quality_gate')
+  const vision = nestedRecord(quality, 'vision')
+  if (typeof vision.generic_stock_risk === 'string') {
+    return `泛图库风险：${vision.generic_stock_risk}`
+  }
+  return ''
 }
 
 function assetFallback(asset: Record<string, unknown>) {
@@ -347,6 +378,9 @@ function sourceHost(value: string) {
           <small v-if="assetAttribution(asset)" class="asset-source">{{ assetAttribution(asset) }}</small>
           <small v-if="assetQuality(asset)" class="asset-match">{{ assetQuality(asset) }}</small>
           <small v-if="assetVision(asset)" class="asset-match">{{ assetVision(asset) }}</small>
+          <small v-if="assetSkipStatus(asset)" class="asset-match asset-skip">{{ assetSkipStatus(asset) }}</small>
+          <small v-if="assetAttemptedProviders(asset)" class="asset-fallback">{{ assetAttemptedProviders(asset) }}</small>
+          <small v-if="assetVisionRisk(asset)" class="asset-match">{{ assetVisionRisk(asset) }}</small>
           <small v-if="assetFallback(asset)" class="asset-fallback">{{ assetFallback(asset) }}</small>
           <p v-if="assetReason(asset)" class="asset-reason">{{ assetReason(asset) }}</p>
           <div class="asset-actions">

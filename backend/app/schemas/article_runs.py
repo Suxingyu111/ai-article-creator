@@ -131,6 +131,17 @@ class ResumeAssetPlanSlot(BaseModel):
     intent_tags: list[str] = Field(default_factory=list, max_length=12)
     risk_level: Literal["low", "medium", "high"] = "low"
     style_preset: str | None = Field(default=None, max_length=120)
+    image_role: str | None = Field(default=None, max_length=80)
+    concreteness_level: str | None = Field(default=None, max_length=80)
+    acceptable_asset_kinds: list[str] = Field(default_factory=list, max_length=8)
+    must_include_entities: list[str] = Field(default_factory=list, max_length=12)
+    must_include_concepts: list[str] = Field(default_factory=list, max_length=12)
+    forbidden_generic_terms: list[str] = Field(default_factory=list, max_length=12)
+    search_queries_zh: list[str] = Field(default_factory=list, max_length=8)
+    search_queries_en: list[str] = Field(default_factory=list, max_length=8)
+    svg_allowed: bool | None = None
+    svg_allowed_reason: str | None = Field(default=None, max_length=300)
+    skip_if_low_relevance: bool = True
     provider_constraints: dict[str, Any] = Field(default_factory=dict)
 
     model_config = ConfigDict(extra="forbid")
