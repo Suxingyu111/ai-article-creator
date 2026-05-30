@@ -19,7 +19,7 @@ dependencies = [
     "cos-python-sdk-v5>=1.9,<2.0",
     "redis>=5.2,<7.0",
     "sqlalchemy[asyncio]>=2.0,<3.0",
-    "stripe>=11.0,<14.0",
+    "stripe>=11.0,<16.0",
     "uvicorn[standard]>=0.34,<1.0",
 ]
 
